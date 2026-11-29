@@ -1,6 +1,6 @@
 ---
 name: neuron-framework-autoport-vllm-neuron
-description: Port a HuggingFace model architecture to the vLLM-Neuron Trainium2 backend. Handles architecture research, code generation, and validation.
+description: Port a HuggingFace model architecture to the vLLM-Neuron Trainium2 backend. Handles architecture research, code generation, validation, and serving optimization (Phase D).
 allowed-tools: Read Write Edit Bash Grep Glob WebFetch Agent Skill
 argument-hint: "<model-name> <hf-model-id> [--review]"
 ---
@@ -855,6 +855,8 @@ Test battery:
 
 Performance: 10 requests, 64 tokens each, measure latency and throughput.
 
+This is a smoke check, not a serving number. Serving performance is Phase D.
+
 APC: Restart with `--enable-prefix-caching`, re-run all tests.
 
 Update `results/results.md` with online serving results.
@@ -936,6 +938,140 @@ If you conclude the equivalence skill genuinely does not fit, record the specifi
 
 ---
 
+## Phase D: Optimize
+
+Phase C proves the port is correct. Its Step 9 performance check (10 requests x 64 tokens) is a smoke test, not a serving number: a correct port with stock settings is often several times slower than the same model after tuning, and the settings that close that gap are mostly the same from model to model. Phase D finds them in a fixed order and measures each one. It ends with a tuned serving configuration, a recorded table of what was tried, and a profiled residual gap. New kernels are written only after that.
+
+Phase D runs only after Phase C passes (Steps 8, 10 and 11 recorded). If the user asked for a port only, print the Completion block with `Phase D: skipped (port only)` and stop.
+
+**Inputs.** Set these before you start and record them at the top of `results/optimize.md` (create it from scratch; one file per port):
+
+| Variable | Meaning | If you do not have one |
+|---|---|---|
+| `TARGET_SHAPES` | the input/output lengths that matter, e.g. `128/128, 1024/1024, 4096/512, 8192/1024` | use those four |
+| `SLA` | TTFT and ITL ceilings, or "max throughput" | "max throughput", report TTFT/TPOT at the knee |
+| `ACCURACY_GATE` | the check every kept setting must pass: Step 10 logit validation at the bf16 floor, plus a task metric (GSM8K or similar) on the served model | Step 10 + a GSM8K subset of >= 400 questions |
+| `LEVER_CHECKLIST` | your list of known optimizations for this backend, each with an applicability test, the flag or code location, known traps and an accuracy gate | use the generic list in D2 below |
+| `BENCH_CMD` | a serving benchmark that doubles concurrency until throughput stops rising (see D4) | `vllm bench serve` in a loop, with the plateau table built by hand |
+| `KERNEL_CHECK_CMD` | a command that lists the NKI kernels actually present in a compiled graph (see D6) | grep the compile-cache artifacts as shown in D6 |
+
+If your environment provides a local overlay skill or notes that bind these inputs (checklist location, benchmark and kernel-check tools, base branch, host checks), load it first; where it is more specific than this section, it wins.
+
+Every number in Phase D comes from real Neuron hardware. CPU mode (`VLLM_NEURON_CPU_MODE=1`) and the NKI simulator are for debugging only: their timings are not representative of hardware.
+
+### Step D0: Start from the best base, pin the environment
+
+1. **Branch from the most-optimized plugin tree you have**, not from the release tag or a sibling port, if one exists. Model-agnostic fixes (packed prefill, real-peak admission, GQA decode with more than one KV head per rank, segmented-prefill KV writes, sampler limits) live in plugin code that a port cannot easily add later. Record the branch and SHA.
+2. **Pin one compile-cache root per configuration family** (`export VLLM_CACHE_ROOT=<dir>`). The NKI/neuronx-cc caches key on the traced graph, not on kernel source, so a reused root can silently serve an old graph. After any kernel or library edit, clear the cache and confirm that the NEFF changed (see the cache-hygiene note under "Before You Start").
+3. **Check the host before the first launch**: swap present (large compiles can use 40+ GB of host RAM; an out-of-memory kill shows up as a misleading compiler error), the LNC variable name is `NEURON_LOGICAL_NC_CONFIG`, and compiler, NKI and runtime come from the same SDK release. A mixed set gives out-of-bound access errors that look like model bugs.
+4. **Re-run the Phase C gated configuration once** on this instance and stack. Record its numbers at every `TARGET_SHAPES` entry: that is the `stock` row of the D7 table.
+
+### Step D1: Choose TP x DP analytically, before any sweep
+
+Load the `neuron-parallelism-planner` skill and write a run-spec for this model (pristine HF `config.json`, hardware constants with `cores_per_node` set to the cores of **your** instance, a `configs` list).
+- Its sweep picks the TP degree for one replica. For a dense model it does not rank DP layouts by itself, and its TP grid may start above the small TP degrees you care about. For each candidate layout that fills the device (for example TP4 x DP1, TP2 x DP2, TP1 x DP4 on 4 cores), run `--cell --tp N --bs B --ctx C` at the per-engine batch the layout implies (`B = target concurrency / DP`). Compare **device** throughput: `DP x B / step_ms`.
+- Rules of thumb the planner usually confirms: weight-bound decode of a 7B+ dense model favors the largest TP that fits (each DP replica streams the full weights for its own small batch). Small models and short prompts favor DP. Past `TP = num_key_value_heads`, more TP does not buy KV room, because KV heads replicate.
+- Record the planner's pick, the per-layout cell numbers and its binding term (`ffn:weight_load`, `attention:kv_load`, ...). Measure the runner-up layout only if it is within ~20 % of the pick, and never compile a full serving bucket set for a layout the planner rules out by 1.5x or more.
+
+### Step D2: Lever checklist as on/off A/Bs
+
+Work through `LEVER_CHECKLIST` in order. For each lever:
+1. Run its **applicability test** against the model config (KV heads per rank, sliding window, MoE/EP, vocabulary size, prompt mix, `max_model_len` vs typical context). If it does not apply, record "N/A" and the failed test.
+2. Otherwise run an **A/B**: same instance, same stack, same shape, one change. Repeat both arms until two runs agree within ~2 %.
+3. **Keep a lever only if it passes `ACCURACY_GATE`.** A lever that changes batching, masks or packing also needs a full-window check: compare every request of the run against the gated outputs, not a sample. A double-applied mask can leave throughput unchanged and still corrupt every row.
+4. Run D6 (kernels present) on each arm before you trust the delta. A ~0 % change can mean one arm silently fell back to the torch path.
+
+If you have no checklist of your own, this is the generic order for vLLM-Neuron decoder LLMs. Each item is a question; your plugin version decides which flag implements it.
+
+| # | Lever | Applies when | Watch for |
+|---|---|---|---|
+| 1 | Decode attention uses the NKI kernel with >1 KV head per rank | `num_key_value_heads / TP > 1`, or KV heads that do not divide TP | stock trees may route this case to a torch fallback; check with D6. When KV heads do not divide TP, keeping only the KV heads each rank's Q heads use (sharing boundary heads) can need much less KV memory than replicating every head |
+| 2 | KV-cache budget fraction sized from HBM | always (defaults are conservative) | the ceiling is set by the largest compiled graph, not by the weights; a value that loads can still fail at run time |
+| 3 | Admission by real request length instead of `max_model_len` | typical prompt + output is much shorter than `max_model_len` | admits more requests, so re-check the KV budget at peak concurrency |
+| 4 | Decode context-length buckets | `max_model_len` well above typical context | each bucket is a compiled graph (HBM and compile time); a bucket set can change the model runner |
+| 5 | Prefill token buckets down to 128/256 | short prompts | smaller buckets add graphs |
+| 6 | Packed prefill (several prompts per prefill step) | concurrent short-to-medium prompts | tune the packed token budget; padding detection must not rely on positions being monotonic |
+| 7 | FP8 KV cache (packed layout) | KV- or admission-bound serving | accuracy gate; some head counts per rank need library fixes |
+| 8 | FP8 weights, per-channel, self-quantized from BF16 (MLP first) | weight-bound decode | per-tensor static FP8 checkpoints can cost accuracy; FP8 attention / LM head usually costs more accuracy than it saves |
+| 9 | Fused decode norms | dense decode, no speculative decoding | can be slower with multi-token verify steps |
+| 10 | Sampler: smaller on-device `max_top_k`, greedy-only graph | always; large vocabularies | greedy-only settings are server-wide; very large vocabularies may not compile |
+| 11 | Speculative decoding (EAGLE3 or similar) | latency-bound serving with a draft available | usually loses at high concurrency; disables some packing paths |
+| 12 | Model-specific: MoE prefill/decode kernel choice, sliding-window ring / early free | MoE or SWA models | see the MoE and SWA notes in Phase B |
+
+Record every row in the D7 table, including the skipped ones.
+
+### Step D3: Sweep the tunables, grouped by compile-cache key
+
+Most Phase D wall-clock is compile and weight load, not measurement. Plan the sweep so each compiled artifact is brought up once.
+
+1. **List the settings that change the compiled graph set**, and therefore the cache key: TP/DP, `max_model_len`, `max_num_batched_tokens`, every bucket list (`num_seqs_buckets`, `num_batched_tokens_buckets`, `decode_context_length_buckets`), `max_num_seqs` when it extends the batch-bucket ladder, KV-cache dtype, weight quantization, compiler flags, and (on some trees) the KV budget fraction.
+2. **List the settings that do not**: client concurrency, request shapes, arrival rate, profiling on/off. Run all of these inside one warm server per artifact.
+3. **Order the keys by expected effect on the binding term** from D1/D2 (for weight-bound decode, quantization before bucket shape) and stop an axis once it stops paying.
+4. **Pre-compile off the critical path where you can.** vllm-neuron's CPU-compile mode (`VLLM_NEURON_CPU_COMPILE=1` with `NEURON_PLATFORM_TARGET_OVERRIDE`) compiles graphs without a device and can fill a shared cache that the device run then hits. Confirm hits from the log (`Using a cached neff` vs `Compilation Successfully Completed`).
+5. **Sweep `max_num_seqs` and the batch-bucket ladder upward** until throughput stops rising or a hard limit appears. Do not add batch buckets above the number of sequences the KV pool can actually admit: they cost compile time and HBM and are never selected.
+6. **Watch the HBM budget across the whole graph set.** Adding buckets or raising `max_num_seqs` uses HBM that the KV pool was counting on. After any change to the graph set, re-run the peak shape at peak concurrency, plus one long-prompt request: a run that passes warmup can still fail at run time with `Allocation Failure` / `nrt_tensor_allocate status=4`.
+7. Leave HBM for the profiler (D5) in the configuration you will profile, so the profiling run does not force a new compile.
+
+### Step D4: Concurrency plateau (completion gate)
+
+For each `TARGET_SHAPES` entry on the final configuration, **double the client concurrency until output tokens/s gains < 5 % on two consecutive steps**, or until a recorded hard limit: failing requests, or the server's own KV-capacity log line. A limit you configured (`max_num_seqs`, a bucket ceiling) is not a hard limit: raise it and re-run. A phase that stops while throughput is still rising is not finished.
+
+- Use a multi-process client. A single-process client can cap throughput well below the server's capacity.
+- Record per level: concurrency, output tok/s, TTFT p50/p99, TPOT p50/p99, failed requests, and the running/waiting counts from the server metrics. Flag any level where running requests stayed below client concurrency while requests were waiting (an admission cap, not a plateau).
+- With more than one API server process, record each process's share of the requests. Re-run levels where one process took more than half.
+- **Measured aggregate rule:** a data-parallel or multi-replica number is the aggregate measured with all replicas serving at once. Never report one replica's throughput multiplied by the replica count: replicas share HBM bandwidth, host CPU and the API front end.
+- Quote sustained throughput over the measured window, not the best second, and report the knee (the lowest concurrency within 5 % of the peak) as well as the peak.
+
+### Step D5: Profile before any new kernel
+
+Load the `neuron-framework-profiling-vllm-neuron` skill and capture steady-state decode (and prefill, if TTFT is in the SLA) on the D4 configuration. Then load `neuron-framework-profile-analysis-vllm-neuron` and `neuron-hardware-entitlement`:
+1. Run the D4 configuration at least 3 times until the last two runs agree within ~2 %. That is the converged baseline.
+2. Classify the step: HBM/DMA-bound, compute-bound, host/dispatch-bound, or collective-bound.
+3. Compute the floor for the binding term and build a residual-gap table: contributor, measured time, floor, gap.
+
+**Gate: no new NKI kernel or kernel modification starts until this table exists**, and every kernel proposal names the contributor it attacks, the expected share of the residual gap, and the stock op's measured time at the real shape. Measure the framework's own op first: a hand-written NKI version of an op the compiler already handles well is often slower. If the best case for the largest contributor is under ~5 % end to end, record that and stop.
+
+### Step D6: Verify the kernels you rely on are present
+
+Before you quote any Phase D number, confirm that the compiled graphs of **that** run contain the NKI kernels the configuration depends on (decode attention, prefill attention, MLP, MoE, ...). Silent fallbacks to the torch path compile, run and produce correct output, only slower:
+- Use `KERNEL_CHECK_CMD` if you have one. Otherwise list the kernel names recorded in the compile cache. On vllm-neuron 0.29 each traced NKI call leaves a JSON file whose `dumped_config` field is base64-encoded JSON with a `func_name`:
+  ```bash
+  python3 - "$VLLM_CACHE_ROOT/neuron/compile_cache" <<'EOF'
+  import base64, collections, json, pathlib, sys
+  c = collections.Counter()
+  for f in pathlib.Path(sys.argv[1]).rglob("*.json"):
+      try:
+          d = json.loads(base64.b64decode(json.loads(f.read_text())["dumped_config"] + "=="))
+      except (KeyError, ValueError, TypeError):
+          continue
+      c[d.get("func_name")] += 1
+  for name, n in c.most_common():
+      print(n, name)
+  EOF
+  ```
+  Other trees record the kernels as `AwsNeuronCustomNativeKernel` custom calls in the HLO / StableHLO dumps; their `backend_config` is the same base64 JSON.
+- Check that the cache entries were produced by this run (timestamps, or a fresh cache root) and not by an earlier configuration.
+- Paste the output into `results/optimize.md` next to the number it supports. An A/B arm without this check is not evidence.
+
+### Step D7: Record
+
+`results/optimize.md` must contain:
+
+1. Inputs (D0 table), branch/SHA, instance, SDK and venv.
+2. D1 planner output and the chosen layout.
+3. The lever table, one row per checklist lever:
+
+   | Lever | Applies? (test) | Setting | Off | On | Delta | Gate | Kernels (D6) | Decision |
+   |---|---|---|---|---|---|---|---|---|
+
+   **Every skipped lever has a reason**: the failed applicability test, or "measured, lost" with the numbers.
+4. The D3 sweep, grouped by compile key, with compile time per key.
+5. The D4 plateau table per shape (last three concurrency levels, gain per step, stop reason), plus the stock row from D0.
+6. The D5 residual-gap table and the kernel decisions.
+7. The final serving command, copy-pasteable, with every environment variable it needs.
+
+---
+
 ## Completion
 
 Print final status:
@@ -947,6 +1083,11 @@ Phase B: Code Gen     ✓ (N files, M lines)
 Phase C: Validation   ✓/✗
   Step 10 Logit validation:   <ran / sigma summary>       [REQUIRED]
   Step 11 Equivalence:        <ran: EQUIVALENCE_REPORT.md path / blocked+reason / infeasible+reason>   [REQUIRED — a port with this blank is INCOMPLETE]
+Phase D: Optimize    ✓/skipped (port only)
+  Layout (D1):                <TPxDP, planner pick>
+  Levers (D2):                <N applied / M measured-lost / K not applicable>
+  Plateau (D4):               <peak tok/s @ concurrency per shape, stock -> final>
+  Residual gap (D5):          <binding term, % of floor>
 
 Files created:
   vllm_neuron/model/MODEL_NAME/config.py
@@ -957,5 +1098,6 @@ Files created:
   vllm_neuron/model/registry.py (modified)
   examples/vllm_neuron/models/MODEL_NAME/run.py
   examples/vllm_neuron/models/MODEL_NAME/results/results.md
+  examples/vllm_neuron/models/MODEL_NAME/results/optimize.md   (Phase D)
   test/vllm_neuron/model/MODEL_NAME/bf16/e2e/test_logits.py
 ```
