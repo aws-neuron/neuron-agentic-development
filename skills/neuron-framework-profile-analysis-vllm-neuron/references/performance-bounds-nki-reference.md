@@ -27,13 +27,13 @@ import pandas as pd, numpy as np
 NE = "~/.local/share/neuron-profile/profiles/global"
 profile = "blocking-tiled"
 
-# Load raw tables
-metadata = pd.read_parquet(f"{NE}/{profile}@latest/Metadata.parquet").iloc[0]
-dma_pkts = pd.read_parquet(f"{NE}/{profile}@latest/DmaPacket.parquet")
-dma_agg  = pd.read_parquet(f"{NE}/{profile}@latest/DmaPacketAggregated.parquet")
-active   = pd.read_parquet(f"{NE}/{profile}@latest/ActiveTime.parquet")
-inst     = pd.read_parquet(f"{NE}/{profile}@latest/Instruction.parquet")
-tensors  = pd.read_parquet(f"{NE}/{profile}@latest/TensorInfo.parquet")
+# Load raw tables (read_table: analysis SKILL.md Step 2; handles sharded tables)
+metadata = read_table(f"{NE}/{profile}@latest", "Metadata").iloc[0]
+dma_pkts = read_table(f"{NE}/{profile}@latest", "DmaPacket")
+dma_agg  = read_table(f"{NE}/{profile}@latest", "DmaPacketAggregated")
+active   = read_table(f"{NE}/{profile}@latest", "ActiveTime")
+inst     = read_table(f"{NE}/{profile}@latest", "Instruction")
+tensors  = read_table(f"{NE}/{profile}@latest", "TensorInfo")
 
 # Hardware constants
 # dma_ddr_bandwidth: max DMA bandwidth for a single NeuronCore (all 16 engines).
@@ -368,7 +368,7 @@ DMA idle gaps are tough to interpret, do not make a statement about the cause of
 **Group 1b: DMA inefficiency**
 Gap: `memory_bound → memory_bound_ideal`
 
-[DMA Efficiency investigation](investigations/dma_efficiency.md)
+[DMA Efficiency investigation](../../neuron-nki-profile-querying/references/investigations/dma_efficiency.md)
 
 Covers: 
 - Dma transfer sizes
@@ -376,7 +376,7 @@ Covers:
 **Group 1c: Redundant DMA transfers from HBM**
 Gap: `memory_bound_ideal → memory_bound_ideal_no_reloads`
 
-[Redundant dma transfers investigation](investigations/redundant_dma_transfers.md)
+[Redundant dma transfers investigation](../../neuron-nki-profile-querying/references/investigations/redundant_dma_transfers.md)
 
 Covers:  
 - Excess Input Reloads
@@ -396,13 +396,13 @@ cannot separate — insufficient tile sizes, instruction placement, fast weight 
 throttling all live in the same gap.
 
 Investigations:
-- [TE Inefficiency](investigations/te_inefficiency.md)
+- [TE Inefficiency](../../neuron-nki-profile-querying/references/investigations/te_inefficiency.md)
 
 **Group 2c: Redundant TE engine instructions**
 Gap: `compute_bound_ideal_flops → compute_bound_ideal_useful_flops`
 
 Investigations:
-- [Redundant TE Transposes](investigations/redundant_te_transposes.md)
+- [Redundant TE Transposes](../../neuron-nki-profile-querying/references/investigations/redundant_te_transposes.md)
 
 **Group 3: Efficiency gaps when Vector/Scalar/Gpsimd is the bottleneck**
 `perfect_pipeline > max(memory_bound, compute_bound)`

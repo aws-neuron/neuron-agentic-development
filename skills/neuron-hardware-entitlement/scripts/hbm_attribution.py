@@ -295,7 +295,7 @@ def main():
     out = args.out or os.path.join(outdir, "actual_vs_floor.json")
 
     runspec = _planner.resolve_runspec(args.runspec)
-    arch, _, _, _, _ = _planner.load_runspec(runspec)
+    arch, _, _, _, _ = _planner.load_runspec_or_refuse(runspec, out, "actual_vs_floor")
     _, floor_cfg = load_floor(floor_json)
     classify = make_classifier(arch, floor_cfg["TP"])
 

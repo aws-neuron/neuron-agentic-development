@@ -14,7 +14,8 @@ This index maps common user goals and tasks to the relevant NKI documentation. U
 | **Write my first NKI kernel** | [Quickstart: Implement and Run Your First Kernel](../programming/quickstart-implement-run-kernel.md) |
 | **Understand what NKI is and when to use it** | [Introduction to NKI](../programming/nki-introduction.md), [FAQ](../reference/nki_faq.md) |
 | **Learn NKI syntax and programming model** | [NKI Language Guide](../programming/nki-language-guide.md) |
-| **Understand NKI compilation process** | [NKI Compiler Documentation](../programming/nki-compiler.md) |
+| **Understand NKI compilation process** | [NKI Compiler Documentation](../deep-dives/nki-compiler.md) |
+| **Browse the in-depth NKI guides (deep dives)** | [NKI Deep Dives](../deep-dives/index.md) — performance, MXFP matmul, loops, scalars, DGE, DMA bandwidth, access patterns, compile configuration |
 
 ---
 
@@ -37,7 +38,7 @@ This index maps common user goals and tasks to the relevant NKI documentation. U
 | Task | Recommended Documentation |
 |------|--------------------------|
 | **Implement matrix multiplication** | [Matrix Multiplication Tutorial](../programming/tutorials/matrix_multiplication.md), [nki.isa.nc_matmul](../programming/api/api-nki-isa-tensor.md#nki-isa-nc_matmul) |
-| **Implement 2D transpose** | [2D Transpose Tutorial](../programming/tutorials/transpose2d.md), [nki.isa.nc_transpose](../programming/api/api-nki-isa-tensor.md#nki-isa-nc_transpose) |
+| **Implement 2D transpose** | [2D Transpose Tutorial](../programming/tutorials/transpose2d.md), [nki.isa.nc_transpose](../programming/api/api-nki-isa-memory.md#nki-isa-nc_transpose) |
 | **Implement average pooling** | [Average Pooling 2D Tutorial](../programming/tutorials/average_pool2d.md) |
 | **Implement normalization (LayerNorm, RMSNorm)** | [RMSNorm-Quant Kernel](../reference/library/rmsnorm-quant.md), [bn_stats/bn_aggr](../programming/api/api-nki-isa-vector.md) |
 | **Implement attention mechanism** | [Attention CTE Kernel](../reference/library/attention-cte.md), [Attention TKG Kernel](../reference/library/attention-tkg.md) |
@@ -55,9 +56,12 @@ This index maps common user goals and tasks to the relevant NKI documentation. U
 | **Load data from HBM to SBUF** | [nki.isa.dma_copy](../programming/api/api-nki-isa-memory.md#nki-isa-dma_copy), [DMA Overview](../programming/nki-dma-overview.md) |
 | **Store data from SBUF to HBM** | [nki.isa.dma_copy](../programming/api/api-nki-isa-memory.md#nki-isa-dma_copy) |
 | **Transpose data during DMA** | [nki.isa.dma_transpose](../programming/api/api-nki-isa-memory.md#nki-isa-dma_transpose) |
-| **Copy data within on-chip memory** | [nki.isa.tensor_copy](../programming/api/api-nki-isa-tensor.md#nki-isa-tensor_copy) |
-| **Perform gather operations** | [nki.isa.local_gather](../programming/api/api-nki-isa-memory.md#nki-isa-local_gather), [nki.isa.nc_n_gather](../programming/api/api-nki-isa-tensor.md#nki-isa-nc_n_gather) |
+| **Copy data within on-chip memory** | [nki.isa.tensor_copy](../programming/api/api-nki-isa-memory.md#nki-isa-tensor_copy) |
+| **Perform gather operations** | [nki.isa.local_gather](../programming/api/api-nki-isa-memory.md#nki-isa-local_gather), [nki.isa.nc_n_gather](../programming/api/api-nki-isa-utility.md#nki-isa-nc_n_gather) |
 | **Initialize memory with constant value** | [nki.isa.memset](../programming/api/api-nki-isa-memory.md#nki-isa-memset) |
+| **Maximize DMA bandwidth (payload size, contiguity)** | [DMA Bandwidth Guide](../deep-dives/nki-dma-bandwidth-guide.md) |
+| **Choose how DMA descriptors are generated (DGE: pre-computed, software, hardware)** | [Descriptor Generation Engine (DGE)](../deep-dives/nki-dge.md), [`dge_mode`](../programming/api/api-nki-isa-misc.md#nki-isa-dge_mode) |
+| **Address a tensor with an explicit access pattern (`.ap()`)** | [NKI Access Patterns](../deep-dives/nki-aps.md), [`NkiTensor.ap`](../programming/api/api-nki-tensor.md#nki-tensor-ap) |
 
 ---
 
@@ -70,11 +74,11 @@ This index maps common user goals and tasks to the relevant NKI documentation. U
 | **Reduce tensor along axes (sum, max, etc.)** | [nki.isa.tensor_reduce](../programming/api/api-nki-isa-tensor.md#nki-isa-tensor_reduce) |
 | **Reduce across partitions** | [nki.isa.tensor_partition_reduce](../programming/api/api-nki-isa-tensor.md#nki-isa-tensor_partition_reduce) |
 | **Apply activation functions (relu, gelu, exp, etc.)** | [nki.isa.activation](../programming/api/api-nki-isa-scalar.md#nki-isa-activation) |
-| **Compute reciprocal (1/x)** | [nki.isa.reciprocal](../programming/api/api-nki-isa-scalar.md#nki-isa-reciprocal) |
+| **Compute reciprocal (1/x)** | [nki.isa.reciprocal](../programming/api/api-nki-isa-misc.md#nki-isa-reciprocal) |
 | **Perform scan operations** | [nki.isa.tensor_tensor_scan](../programming/api/api-nki-isa-tensor.md#nki-isa-tensor_tensor_scan) |
 | **Generate index patterns (iota)** | [nki.isa.iota](../programming/api/api-nki-isa-utility.md#nki-isa-iota) |
 | **Apply causal masking** | [nki.isa.affine_select](../programming/api/api-nki-isa-utility.md#nki-isa-affine_select) |
-| **Find top-k values** | [nki.isa.max8](../programming/api/api-nki-isa-utility.md#nki-isa-max8) |
+| **Find top-k values** | [nki.isa.max8](../programming/api/api-nki-isa-misc.md#nki-isa-max8) |
 
 ---
 
@@ -82,8 +86,8 @@ This index maps common user goals and tasks to the relevant NKI documentation. U
 
 | Task | Recommended Documentation |
 |------|--------------------------|
-| **Quantize to MXFP8/MXFP4** | [nki.isa.quantize_mx](../programming/api/api-nki-isa-tensor.md#nki-isa-quantize_mx) |
-| **Perform MXFP matmul** | [nki.isa.nc_matmul_mx](../programming/api/api-nki-isa-tensor.md#nki-isa-nc_matmul_mx), [MXFP Matmul Guide](../optimization/mxfp-matmul.md) |
+| **Quantize to MXFP8/MXFP4** | [nki.isa.quantize_mx](../programming/api/api-nki-isa-misc.md#nki-isa-quantize_mx) |
+| **Perform MXFP matmul** | [nki.isa.nc_matmul_mx](../programming/api/api-nki-isa-tensor.md#nki-isa-nc_matmul_mx), [MXFP Matmul Guide](../deep-dives/mxfp-matmul.md) |
 | **Use FP8 data types** | [Data Types](../programming/api/api-nki-language-types.md), [Architecture Guide](../architecture/trainium2_arch.md) |
 
 ---
@@ -94,8 +98,8 @@ This index maps common user goals and tasks to the relevant NKI documentation. U
 |------|--------------------------|
 | **Write SPMD kernels** | [Logical NeuronCore](../programming/lnc.md), `nl.program_id`, `nl.num_programs` |
 | **Use multiple NeuronCores** | [Logical NeuronCore](../programming/lnc.md) |
-| **Synchronize across cores** | [nki.isa.core_barrier](../programming/api/api-nki-isa-tensor.md#nki-isa-core_barrier) |
-| **Send/receive data between cores** | [nki.isa.sendrecv](../programming/api/api-nki-isa-tensor.md#nki-isa-sendrecv) |
+| **Synchronize across cores** | [nki.isa.core_barrier](../programming/api/api-nki-isa-local-collective.md#nki-isa-core_barrier) |
+| **Send/receive data between cores** | [nki.isa.sendrecv](../programming/api/api-nki-isa-local-collective.md#nki-isa-sendrecv) |
 | **Get program/core ID** | [nki.language.program_id](../programming/api/nki.language.md), [nki.language.num_programs](../programming/api/nki.language.md) |
 | **Choose which ranks a collective runs on** | [ReplicaGroup](../programming/api/api-nki-collectives.md#nki-collectives-ReplicaGroup) |
 | **Partition ranks into replica groups** | [ReplicaGroup.from_partition_op](../programming/api/api-nki-collectives.md#nki-collectives-ReplicaGroup), [rg_partition_op](../programming/api/api-nki-collectives.md#nki-collectives-rg_partition_op) |
@@ -108,15 +112,16 @@ This index maps common user goals and tasks to the relevant NKI documentation. U
 |------|--------------------------|
 | **Profile my NKI kernel** | [Profiling with Neuron Profile](../optimization/use-neuron-profile.md) |
 | **Annotate a region of my kernel in the profile** | [nl.profiler_region_open](../programming/api/api-nki-language-misc.md#nki-language-profiler_region_open), [nl.profiler_region_close](../programming/api/api-nki-language-misc.md#nki-language-profiler_region_close) |
-| **Optimize overall kernel performance** | [NKI Performance Guide](../optimization/nki_perf_guide.md) |
-| **Improve arithmetic intensity** | [Performance Guide - Arithmetic Intensity](../optimization/nki_perf_guide.md#improving-arithmetic-intensity) |
-| **Optimize compute efficiency** | [Performance Guide - Compute Efficiency](../optimization/nki_perf_guide.md#optimizing-compute-efficiency) |
-| **Optimize data movement** | [Performance Guide - Data Movement](../optimization/nki_perf_guide.md#optimizing-data-movement-efficiency) |
-| **Reduce tensor transposes** | [Performance Guide - Opt #8](../optimization/nki_perf_guide.md#opt-8-tensore-only-mitigating-overhead-from-tensor-transposes) |
-| **Overlap compute and data loading** | [Performance Guide - Opt #4](../optimization/nki_perf_guide.md#opt-4-overlap-data-loading-with-computation) |
-| **Enable engine pipelining** | [Performance Guide - Opt #3](../optimization/nki_perf_guide.md#opt-3-overlap-execution-across-compute-engines-through-pipelining) |
+| **Optimize overall kernel performance** | [NKI Performance Guide](../deep-dives/nki_perf_guide.md) |
+| **Improve arithmetic intensity** | [Performance Guide - Arithmetic Intensity](../deep-dives/nki_perf_guide.md#improving-arithmetic-intensity) |
+| **Optimize compute efficiency** | [Performance Guide - Compute Efficiency](../deep-dives/nki_perf_guide.md#optimizing-compute-efficiency) |
+| **Optimize data movement** | [Performance Guide - Data Movement](../deep-dives/nki_perf_guide.md#optimizing-data-movement-efficiency) |
+| **Reduce tensor transposes** | [Performance Guide - Opt #8](../deep-dives/nki_perf_guide.md#opt-8-tensore-only-mitigating-overhead-from-tensor-transposes) |
+| **Overlap compute and data loading** | [Performance Guide - Opt #4](../deep-dives/nki_perf_guide.md#opt-4--overlap-data-loading-with-computation) |
+| **Enable engine pipelining** | [Performance Guide - Opt #3](../deep-dives/nki_perf_guide.md#opt-3--overlap-execution-across-compute-engines-through-pipelining) |
 | **Optimize tile sizes** | [Tiling Overview](../programming/tiling-overview.md), [Matrix Multiplication Tutorial](../programming/tutorials/matrix_multiplication.md) |
-| **Combine instructions** | [Performance Guide - Opt #6](../optimization/nki_perf_guide.md#opt-6-combine-instructions) |
+| **Combine instructions** | [Performance Guide - Opt #6](../deep-dives/nki_perf_guide.md#opt-6-combine-instructions) |
+| **Tune per-kernel compile options (`CompileConfig`)** | [NKI Compile Configuration](../deep-dives/nki-compile-config.md), [nki.compiler.CompileConfig](../programming/api/api-nki-compiler.md#nki-compiler-CompileConfig) (option types and enums) |
 
 ---
 
@@ -124,8 +129,8 @@ This index maps common user goals and tasks to the relevant NKI documentation. U
 
 | Task | Recommended Documentation |
 |------|--------------------------|
-| **Use NKI with PyTorch** | [Framework Custom Operators - PyTorch](../programming/framework_custom_op.md#nki-framework-custom-op-pytorch) |
-| **Use NKI with JAX** | [Framework Custom Operators - JAX](../programming/framework_custom_op.md#nki-framework-custom-op-jax) |
+| **Use NKI with PyTorch** | [Framework Custom Operators - PyTorch](../programming/framework_custom_op.md#pytorch) |
+| **Use NKI with JAX** | [Framework Custom Operators - JAX](../programming/framework_custom_op.md#jax) |
 | **Use prebuilt NKI Library kernels** | [Using Prebuilt Kernels](../programming/tutorial-use-a-prebuilt-kernel.md), [API Index](../programming/api/index.md) |
 
 ---
@@ -148,10 +153,22 @@ This index maps common user goals and tasks to the relevant NKI documentation. U
 
 | Task | Recommended Documentation |
 |------|--------------------------|
-| **Generate random numbers** | [nki.isa.rng](../programming/api/api-nki-isa-tensor.md#nki-isa-rng), [nki.isa.rand2](../programming/api/api-nki-isa-tensor.md#nki-isa-rand2) |
-| **Implement dropout** | [nki.isa.dropout](../programming/api/api-nki-isa-scalar.md#nki-isa-dropout) |
-| **Set/get RNG state** | [nki.isa.rand_set_state](../programming/api/api-nki-isa-tensor.md#nki-isa-rand_set_state), [nki.isa.rand_get_state](../programming/api/api-nki-isa-tensor.md#nki-isa-rand_get_state) |
-| **Seed random number generator** | [nki.isa.set_rng_seed](../programming/api/api-nki-isa-tensor.md#nki-isa-set_rng_seed) |
+| **Generate random numbers** | [nki.isa.rng](../programming/api/api-nki-isa-misc.md#nki-isa-rng), [nki.isa.rand2](../programming/api/api-nki-isa-misc.md#nki-isa-rand2) |
+| **Implement dropout** | [nki.isa.dropout](../programming/api/api-nki-isa-misc.md#nki-isa-dropout) |
+| **Set/get RNG state** | [nki.isa.rand_set_state](../programming/api/api-nki-isa-misc.md#nki-isa-rand_set_state), [nki.isa.rand_get_state](../programming/api/api-nki-isa-misc.md#nki-isa-rand_get_state) |
+| **Seed random number generator** | [nki.isa.set_rng_seed](../programming/api/api-nki-isa-misc.md#nki-isa-set_rng_seed) |
+
+---
+
+### Write Loops and Dynamic Control Flow
+
+| Task | Recommended Documentation |
+|------|--------------------------|
+| **Choose a loop construct (`range`, `fori_loop`, `while_loop`)** | [NKI Loops](../deep-dives/nki-loops.md) |
+| **Loop over a trip count known only at run time** | [NKI Loops](../deep-dives/nki-loops.md), [nki.language.fori_loop](../programming/api/api-nki-language-dims.md#nki-language-fori_loop) |
+| **Loop while a device-side condition holds** | [nki.language.while_loop](../programming/api/api-nki-language-dims.md#nki-language-while_loop), [NKI Scalar Values](../deep-dives/nki-scalar.md) |
+| **Read an integer on device and use it as an offset or loop bound** | [NKI Scalar Values](../deep-dives/nki-scalar.md), [nki.isa.scalar_load](../programming/api/api-nki-isa-misc.md#nki-isa-scalar_load) |
+| **Migrate `nl.dynamic_range` / `while reg:` loops (removed in 0.8.0)** | [Dynamic Loop Migration Guide](../reference/migration/nki-060-dynamic-loop-migration-guide.md), [NKI Loops](../deep-dives/nki-loops.md) |
 
 ---
 
@@ -196,12 +213,12 @@ This index maps common user goals and tasks to the relevant NKI documentation. U
 3. [Study language guide](../programming/nki-language-guide.md)
 4. [Understand architecture](../architecture/trainium_inferentia2_arch.md)
 5. [Implement kernel using tutorials](../programming/tutorials/tutorials.md)
-6. [Profile and optimize](../optimization/nki_perf_guide.md)
+6. [Profile and optimize](../deep-dives/nki_perf_guide.md)
 
 ### Performance Optimization Workflow
 1. [Profile kernel](../optimization/use-neuron-profile.md)
-2. [Identify bottlenecks](../optimization/nki_perf_guide.md)
-3. [Apply relevant optimizations](../optimization/nki_perf_guide.md)
+2. [Identify bottlenecks](../deep-dives/nki_perf_guide.md)
+3. [Apply relevant optimizations](../deep-dives/nki_perf_guide.md)
 4. [Re-profile to verify improvements](../optimization/use-neuron-profile.md)
 
 ### Debugging Workflow

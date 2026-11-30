@@ -33,18 +33,18 @@ from . import register
 #   - PINNED_VLLM_VERSION: the upstream vLLM framework. vLLM changes its
 #     distributed-init, VllmConfig, and v1 APIs across minor releases, so the
 #     equivalence skill targets one specific minor line. The adapter was
-#     updated for vLLM 0.29.0 (VllmConfig context requirement still applies;
-#     vLLM-Neuron 0.29's set_current_vllm_config +
+#     updated for vLLM 0.32.0 (VllmConfig context requirement still applies;
+#     vLLM-Neuron 0.32's set_current_vllm_config +
 #     ParallelConfig(tensor_parallel_size=) + VllmConfig(parallel_config=) and
 #     initialize_neuron_parallel_state(tp_global_ranks=, local_rank=) are
 #     unchanged).
 #   - PINNED_VLLM_NEURON_VERSION: the vLLM-Neuron plugin itself (dist name
 #     "vllm-neuron"). Its model classes, parallel-state helpers, and accuracy
 #     utilities are what the adapter actually calls; the plugin tracks vLLM but
-#     versions independently (its own version is e.g. 0.29.0.1.1.0).
+#     versions independently (its own version is e.g. 0.32.0.1.3.0).
 # Bump BOTH in lockstep with the adapter when moving to a new line.
-PINNED_VLLM_VERSION = "0.29.0"
-PINNED_VLLM_NEURON_VERSION = "0.29.0"
+PINNED_VLLM_VERSION = "0.32.0"
+PINNED_VLLM_NEURON_VERSION = "0.32.0"
 
 
 @register("vllm_neuron")
@@ -180,7 +180,7 @@ class VLLMNeuronAdapter(StackAdapter):
     def init_distributed(self, tp_degree: int = 1) -> None:
         """Initialize distributed + parallel state for CPU-mode testing.
 
-        vLLM 0.29.0 requires ``initialize_model_parallel`` to run inside a
+        vLLM 0.32.0 requires ``initialize_model_parallel`` to run inside a
         ``set_current_vllm_config(VllmConfig(...))`` context, and the exact
         ``VllmConfig`` / ``ParallelConfig`` signatures change between vLLM
         releases. Rather than reconstruct that context by hand (the 0.19.0
@@ -402,11 +402,16 @@ class VLLMNeuronAdapter(StackAdapter):
 
         from vllm import LLM, SamplingParams
 
+        # vLLM-Neuron 0.32 enables automatic prefix caching by default, and APC requires
+        # segmented prefill (max_num_batched_tokens in 512..8192). The short smoke
+        # context (256) cannot satisfy that, and a greedy comparison must not depend on
+        # cache state, so APC is off unless the caller asks for it.
         llm = LLM(
             model=model_id,
             tensor_parallel_size=tp_size,
             max_model_len=kwargs.get("max_model_len", 256),
             max_num_seqs=kwargs.get("max_num_seqs", 4),
+            enable_prefix_caching=kwargs.get("enable_prefix_caching", False),
         )
         sampling_params = SamplingParams(
             temperature=0.0, max_tokens=max_tokens,
@@ -564,10 +569,16 @@ class VLLMNeuronAdapter(StackAdapter):
     # ── P0: Tensor capture and replacement ──
 
     def create_tensor_capturer(self, model, patterns, **kwargs):
-        from vllm_neuron.accuracy.tensor_capture import TensorCaptureModel, expand_patterns
+        # vLLM-Neuron's capture class is ModelCapture (there is no TensorCaptureModel in
+        # 0.29 or 0.32). It writes captures under capture_dir.
+        import tempfile
 
-        expanded = expand_patterns(patterns)
-        return TensorCaptureModel(model, expanded)
+        from vllm_neuron.accuracy.tensor_capture import ModelCapture, expand_patterns
+
+        options = {key: kwargs[key] for key in
+                   ("dp_rank", "tp_rank", "capture_filter", "subdirectory") if key in kwargs}
+        capture_dir = kwargs.get("capture_dir") or tempfile.mkdtemp(prefix="equivalence_capture_")
+        return ModelCapture(model, expand_patterns(patterns), capture_dir=capture_dir, **options)
 
     def create_tensor_replacer(self, reference_captures, prompt_token_ids, **kwargs):
         from vllm_neuron.accuracy.tensor_replacement import TensorReplacer

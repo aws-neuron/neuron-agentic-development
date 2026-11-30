@@ -29,7 +29,10 @@ per-(class, layer-type) segments, shard each by its TP/CP/DP/EP divisor, cost it
 per-component roofline using weight, KV/state, and unique component-boundary activation
 HBM, then sweep the config × bucket grid at each cell's **max-feasible batch** and select
 under the serving objective. `python3.12 -m planner
-<run-spec>` runs it end to end. Everything is driven by the run-spec; change the model and the
+<run-spec>` runs it end to end and dispatches from the run-spec's `serving` field:
+`colocated` uses global sharding. `disaggregated` plans the DI prefill server
+(`planner.prefill_plan`) and uses the component-aware decode sweep and stitcher for the
+decode server. Everything is driven by the run-spec; change the model and the
 grid, buckets, and recommendation all re-derive.
 
 > This doc gives the methodology and physics (the four findings, the two serving objectives,
@@ -53,12 +56,11 @@ grid, buckets, and recommendation all re-derive.
   the rest log-spread, each snapped to the 4k-multiple whose best config has the strongest
   local per-node-throughput / ITL ratio. gemma-4-31B (256k context) → 8k, 16k, 32k, 72k,
   180k, 256k.
-- **Batch — max-feasible per cell.** The largest batch whose peak HBM fits, solved in
-  closed form (peak HBM is affine in bs: `weights + per_token·bs`) and snapped down to a
-  multiple of 2 (`BS_GRANULARITY`, keeps batch even for TP sharding). Every cell is thus a
-  **memory-saturated, throughput-capacity** operating point. Consequence: ITL is uniformly
-  high — these cells answer "how much throughput can this footprint hold," not "what's the
-  lowest latency." Interactivity-optimal points sit *below* max batch.
+- **Batch — max-feasible per cell.** The largest integer batch admitted by the configured
+  memory policy, KV block allocator, and scheduler limits. Batch itself is not TP-sharded,
+  so the search does not impose an even-batch granularity. Compiled sequence-bucket padding
+  is represented by explicit framework settings such as `max_num_seqs` and
+  `num_seqs_buckets`, rather than by rounding every capacity result.
 
 ## Oracle validation of the analytic engine
 
@@ -121,9 +123,9 @@ terms are serialized between components and added, not overlapped). The comm mod
 topology-aware (`comm_total_ms`): TP AllReduce + CP K/V ring + PP P2P, with the trn2 rack
 modeled as a torus so rings map natively to mesh axes. Since a ring AllReduce pays a per-hop
 latency over `2(TP−1)` hops, comm grows with TP and can dominate at high TP with small batches
-(where the per-hop latency floor, not bandwidth, sets the cost). The EP term — the increment
-from widening the MoE layers' FFN AllReduce to the expert grid — is dense-zero for
-gemma-4-31B, and zero for any MoE model whose expert grid is just its TP group.
+(where the per-hop latency floor, not bandwidth, sets the cost). The expert dispatch's
+collectives are priced by the planner's cell as records of the MoE FFN component (none for a
+dense model such as gemma-4-31B).
 
 **(d) TP is capped at the query-head count** (32 for gemma-4-31B), and KV heads replicate
 rather than shard past their count — which is why high-TP goes KV-bound early. See

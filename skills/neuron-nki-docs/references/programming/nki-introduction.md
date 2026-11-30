@@ -29,7 +29,7 @@ Learn about Neuron Kernel Interface (NKI) and core concepts essential for workin
 [NKI Language Guide](nki-language-guide.md#nki-language-guide)
 Developer guide for NKI’s Pythonic language syntax.
 
-[NKI Compiler Documentation](nki-compiler.md)
+[NKI Compiler Documentation](../deep-dives/nki-compiler.md)
 Documentation for the NKI compiler and its integration with the Neuron Compiler.
 
 [NKI Library Documentation](api/index.md#nkl-home)
@@ -45,4 +45,4 @@ API documentation for the set of pre-built kernels in the NKI Library.
 
 [Profiling a NKI Kernel with Neuron Explorer](../optimization/use-neuron-profile.md)
 
-[NKI Performance Optimizations](../optimization/nki_perf_guide.md#nki-perf-guide)
+[NKI Performance Optimizations](../deep-dives/nki_perf_guide.md#nki-performance-optimizations)

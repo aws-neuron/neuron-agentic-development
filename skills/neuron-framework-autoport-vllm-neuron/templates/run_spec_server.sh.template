@@ -1,0 +1,60 @@
+#!/bin/bash
+# Created by Neuron Agentic Development (NAD)
+# Serve {{MODEL_TITLE}} with speculative decoding ({{SPEC_METHOD}}), or without it (SPEC=0).
+#
+# Usage:
+#   ./run_spec_server.sh                     # spec on, k=3
+#   K=5 PORT=8001 ./run_spec_server.sh       # another depth
+#   SPEC=0 ./run_spec_server.sh              # the non-spec control, same flags
+#   DRAFT=/path/to/head ./run_spec_server.sh # another draft (eagle3 / dflash)
+#
+# This is the hand-run server for the S5 perf A/B and the port's examples/; the
+# pass/fail rungs (S2-S4) are the pytest templates. Spec and non-spec differ only
+# in --speculative-config, so a back-to-back A/B on one node compares like with like. Acceptance: curl -s localhost:$PORT/metrics |
+# grep spec_decode_num_  (acceptance length = 1 + accepted / drafts).
+set -euo pipefail
+
+MODEL_ID="${MODEL_ID:-{{HF_MODEL_ID}}}"
+METHOD="${METHOD:-{{SPEC_METHOD}}}"
+DRAFT="${DRAFT:-{{DRAFT_ID_OR_EMPTY}}}"   # empty for mtp (the draft is in the target)
+K="${K:-3}"
+SPEC="${SPEC:-1}"
+TP="${TP:-{{DEFAULT_TP}}}"
+PORT="${PORT:-8000}"
+MAX_MODEL_LEN="${MAX_MODEL_LEN:-{{MAX_MODEL_LEN}}}"
+MAX_NUM_SEQS="${MAX_NUM_SEQS:-8}"
+# The port's neuron_config as one JSON object (quantization, buckets, ...), e.g.
+# {"quantization": "bf16"}. Override with NEURON_CONFIG='{...}'.
+NEURON_CONFIG_DEFAULT='{{NEURON_CONFIG_JSON}}'
+NEURON_CONFIG="${NEURON_CONFIG:-$NEURON_CONFIG_DEFAULT}"
+# Model-specific serve flags, the same as the port's non-spec serving (may be empty).
+EXTRA_SERVE_ARGS=({{EXTRA_SERVE_ARGS}})
+
+export VLLM_NEURON_BACKEND="${VLLM_NEURON_BACKEND:-neuron_native}"
+# Spec decode always runs on model runner V1. Pinned, not defaulted, so an inherited
+# VLLM_USE_V2_MODEL_RUNNER=1 cannot move only the SPEC=0 control to V2.
+export VLLM_USE_V2_MODEL_RUNNER=0
+export NEURON_SKIP_EFA_AFFINITY="${NEURON_SKIP_EFA_AFFINITY:-1}"
+# The draft and three graphs per decode bucket need HBM headroom beyond non-spec.
+export VLLM_NEURON_RESERVED_HEADROOM_GIB="${VLLM_NEURON_RESERVED_HEADROOM_GIB:-{{HEADROOM_GIB}}}"
+
+SPEC_ARGS=()
+if [[ "$SPEC" == 1 ]]; then
+  if [[ -n "$DRAFT" ]]; then
+    CFG="{\"method\": \"$METHOD\", \"model\": \"$DRAFT\", \"num_speculative_tokens\": $K}"
+  else
+    CFG="{\"method\": \"$METHOD\", \"num_speculative_tokens\": $K}"
+  fi
+  SPEC_ARGS=(--speculative-config "$CFG")
+fi
+
+exec vllm serve "$MODEL_ID" \
+  --dtype bfloat16 \
+  --tensor-parallel-size "$TP" \
+  --max-model-len "$MAX_MODEL_LEN" \
+  --max-num-seqs "$MAX_NUM_SEQS" \
+  --port "$PORT" \
+  --no-enable-prefix-caching \
+  "${EXTRA_SERVE_ARGS[@]}" \
+  "${SPEC_ARGS[@]}" \
+  --additional-config "{\"neuron_config\": $NEURON_CONFIG}"

@@ -148,11 +148,11 @@ restructured NKI Documentation to align with workflows
 
 * added [NKI Language Guide](../programming/nki-language-guide.md)
 
-* added [About the NKI Compiler](../programming/nki-compiler.md)
+* added [About the NKI Compiler](../deep-dives/nki-compiler.md)
 
 * added [About NKI Beta Versions](../optimization/nki-beta-versions.md)
 
-* added [MXFP Matrix Multiplication with NKI](../optimization/mxfp-matmul.md)
+* added [MXFP Matrix Multiplication with NKI](../deep-dives/mxfp-matmul.md)
 
 * updated [Matrix Multiplication Tutorial](../programming/tutorials/matrix_multiplication.md)
 
@@ -297,9 +297,9 @@ Kernels public repository [https://aws-neuron.github.io/nki-samples](https://aws
 
 * Updated [profiling guide](../optimization/use-neuron-profile.md) to use `nki.profile` instead of `nki.benchmark`
 
-* NKI ISA Activation functions table now have [valid input data ranges](../programming/api/nki.api.shared.md#tbl-act-func) listed
+* NKI ISA Activation functions table now have [valid input data ranges](../programming/api/nki.api.shared.md#supported-activation-functions-for-nki-isa) listed
 
-* NKI ISA Supported Math operators now have [supported engine](../programming/api/nki.api.shared.md#tbl-aluop) listed
+* NKI ISA Supported Math operators now have [supported engine](../programming/api/nki.api.shared.md#supported-math-operators-for-nki-isa) listed
 
 * Clarify `+=` syntax support/limitation
 

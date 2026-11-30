@@ -12,7 +12,7 @@
 |-----|-------|-----|
 | `--model` | `$HF_HOME/gemma-4-31B-it` | Model checkpoint path |
 | `--tensor-parallel-size` | `16` | Gemma4 31B requires TP=16 to fit in HBM |
-| `--hf-overrides` | `'{"text_config": {"num_hidden_layers": 4}}'` | Reduce layers as a convenient approximation. (The full model *can* also be profiled directly by lowering `--gpu-memory-utilization` to free the profiler pool — see SKILL.md "Profiling the full model". Note reduced layers change the compiled graph geometry, so the per-step profile is an approximation, not identical.) |
+| `--hf-overrides` | `'{"text_config": {"num_hidden_layers": 4}}'` | Reduce layers as a convenient approximation. (The full model *can* also be profiled directly when the planned serving config leaves room for the profiler buffers — see [reduced_and_full_model.md → Profiling the full model](reduced_and_full_model.md#profiling-the-full-model). Note reduced layers change the compiled graph geometry, so the per-step profile is an approximation, not identical.) |
 | `--max-model-len` | `1024` | Maximum sequence length (matches sliding window size) |
 | `--max-num-batched-tokens` | `1024` | Prefill bucket size (must match max_model_len for single-bucket config) |
 | `--max-num-seqs` | `64` | Batch size |

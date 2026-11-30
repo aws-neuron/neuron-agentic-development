@@ -1,7 +1,7 @@
 # nki.language — Operators (op specifiers)
 
 > **Module**: nki.language
-> **Functions**: 61
+> **Functions**: 62
 
 ## Overview
 
@@ -357,6 +357,19 @@ language.invert
 ```
 
 Op specifier for `invert` operation. Pass as `op` argument to `nisa.activation()`, `nisa.tensor_tensor()`, `nisa.tensor_scalar()`, or `nisa.tensor_reduce()`.
+
+---
+
+### nki.language.is_finite {#nki-language-is_finite}
+
+`nki.language.is_finite()`
+
+**Signature:**
+```python
+language.is_finite
+```
+
+Op specifier for `is_finite` operation. Pass as `op` argument to `nisa.activation()`, `nisa.tensor_tensor()`, `nisa.tensor_scalar()`, or `nisa.tensor_reduce()`.
 
 ---
 

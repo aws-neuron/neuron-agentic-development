@@ -156,7 +156,7 @@ def load_runspec(path: str):
     ``entitlement_formulas.apply_runspec_knobs``, so an FP8 run-spec
     (``weight_dtype_bytes`` / ``compute_precision``), an explicit untied-lm-head
     precision exception (``lm_head_dtype_bytes``), an fp8 KV cache
-    (``kv_dtype_bytes``), a DCP-prefill server (``apply_prefill_dcp``) or a tightened
+    (``kv_dtype_bytes``) or a tightened
     memory budget (``usable_hbm_fraction``) yields the SAME floors here as
     ``python -m planner`` on the identical run-spec. Parsing the run-spec without
     applying the knobs would silently report BF16 floors for an FP8 config -- roughly
@@ -179,8 +179,29 @@ def load_runspec(path: str):
     with open(os.path.join(base, raw["hf_config"])) as f:
         arch = arch_from_hf(json.load(f))
     hw = load_hardware(os.path.join(base, raw["hardware"]))
-    apply_runspec_knobs(arch, hw, raw)
+    apply_runspec_knobs(arch, hw, raw, base)
     return arch, hw, raw.get("configs", []), raw, base
+
+
+def load_runspec_or_refuse(path: str, out: str, artifact_type: str):
+    """``load_runspec``, except that a model the analytical engine cannot represent writes
+    ``out`` with status "unsupported_architecture" (and the reasons) and exits non-zero
+    instead of producing a floor for a different model."""
+    import json
+    import sys
+
+    ensure_engine_on_path()
+    from entitlement_formulas import (
+        UNSUPPORTED_ARCHITECTURE_EXIT, UnsupportedArchitecture, unsupported_architecture_result)
+
+    try:
+        return load_runspec(path)
+    except UnsupportedArchitecture as error:
+        with open(out, "w") as f:
+            json.dump(unsupported_architecture_result(error, artifact_type, path), f, indent=2)
+        print(f"error: {error}", file=sys.stderr)
+        print(f"wrote {out}", file=sys.stderr)
+        raise SystemExit(UNSUPPORTED_ARCHITECTURE_EXIT)
 
 
 # --- recovered `sweep.cell_entitlement` surface --------------------------------
@@ -210,23 +231,34 @@ def load_runspec(path: str):
 _BUNDLE_CACHE: dict = {}
 
 
-def bundle_for(arch, hw, raw=None):
+def bundle_for(arch, hw, raw=None, base_dir=None):
     """A planner ``ModelBundle`` for an already-parsed (arch, hw), memoized.
 
     ``planner.build.build_bundle`` re-reads the run-spec from disk; the entitlement scripts
     already hold arch/hw, so we assemble the bundle directly to keep ONE parse (and one
-    application of the run-spec knobs) per run.
+    application of the run-spec knobs) per run. ``raw`` / ``base_dir`` are the run-spec dict and
+    its directory for a caller that wants the run-spec's expert settings resolved; a relative
+    ``expert_traffic`` path is refused without ``base_dir``, exactly as the planner's loader
+    resolves it against the run-spec directory, so the two parsers cannot disagree. The
+    entitlement cell passes neither: its floors are the routed work at balanced load
+    (``balanced_load=True``), independent of a measured histogram. The cache is keyed on the
+    (arch, hw) objects AND the run-spec settings, so a second call with other settings builds
+    its own bundle instead of returning the first one.
     """
-    key = (id(arch), id(hw))
+    import json
+
+    key = (id(arch), id(hw), base_dir, json.dumps(raw, sort_keys=True, default=str) if raw else "")
     if key in _BUNDLE_CACHE:
         return _BUNDLE_CACHE[key]
     ensure_engine_on_path()
-    from planner.build import ModelBundle, require_lnc2
+    from dataclasses import replace
+    from planner.build import ModelBundle, validate_logical_core_geometry
+    from planner.expert_dispatch import resolve_expert_settings
     from planner.segments import (
         build_flop_segments, build_kv_segments, build_weight_segments, _attn_type_label,
     )
 
-    require_lnc2(hw)
+    validate_logical_core_geometry(hw)
     b = ModelBundle(
         arch=arch, hw=hw,
         weight_segs=build_weight_segments(arch),
@@ -235,12 +267,66 @@ def bundle_for(arch, hw, raw=None):
         meta={_attn_type_label(g): (g.n_kv_heads, g.mla is not None)
               for g in arch.attn_groups},
         raw=raw or {},
+        serving=str((raw or {}).get("serving", "colocated")),
+        # entitlement floors are the routed work at perfect balance (the mean expert partition)
+        moe=replace(resolve_expert_settings(raw or {}, base_dir), balanced_load=True),
     )
     _BUNDLE_CACHE[key] = b
     return b
 
 
-def cell_entitlement(arch, hw, TP, PP, CP, S, bs, prefill, EP=1) -> dict:
+EP_OFF = "off"   # --ep off: the planner's ``expert_parallel_enabled: false`` (``expert_parallel_size`` 1)
+
+
+def ep_request(EP):
+    """Normalize an expert-parallel request in the planner's launch vocabulary: None or 1 -> the engine's
+    default degree for the mesh, an int > 1 -> that degree, ``"off"`` (any case) or False -> expert
+    parallelism disabled (``EP_OFF``)."""
+    if EP is None:
+        return None
+    if EP is False or (isinstance(EP, str) and EP.strip().lower() == EP_OFF):
+        return EP_OFF
+    return int(EP)
+
+
+def shard_config_for(arch, TP, CP=1, DP=1, EP=None):
+    """The engine's ``ShardConfig`` for an entitlement cell, in the planner's launch vocabulary.
+
+    ``DP`` is the planner's ``data_parallel_size``: the engines whose routed experts form one pool
+    (``world = TP*DP``; a dense model's DP engines are plain replicas). ``EP`` is the planner's
+    ``expert_parallel_size``: the expert-parallel degree that splits that pool over the world
+    (``ep_tp = world/EP`` slices every local expert). Unset -- or 1, which vLLM Neuron resolves to the
+    whole world -- it becomes the engine's default degree for the mesh (``resolve_ep_config``, the
+    whole-expert degree the planner itself writes). Under balanced routing every degree of one mesh
+    prices the same: DP is what lowers the per-rank expert bytes. ``EP="off"`` is the planner's
+    ``expert_parallel_enabled: false`` (``expert_parallel_size`` 1): the experts stay replicated on every
+    engine, TP-sharded, and DP engines are independent replicas rather than one pool; the cell reports
+    ``EP`` "off". A dense model has no routed experts, so EP is ignored there and reported as 1.
+    """
+    ensure_engine_on_path()
+    from planner.build import ep_default_enabled, resolve_ep_config
+    from planner.shard import ShardConfig
+
+    request = ep_request(EP)
+    enabled = ep_default_enabled(arch) and request != EP_OFF
+    degree = request if (enabled and isinstance(request, int) and request > 1) else None
+    cfg = ShardConfig(TP=int(TP), CP=int(CP), DP=max(int(DP), 1),
+                      ep_enabled=enabled, ep_degree=degree)
+    return resolve_ep_config(arch, cfg)
+
+
+def reported_ep(cfg, arch):
+    """The expert-parallel setting a cell reports, round-trippable through ``shard_config_for``: the resolved
+    degree of an EP mesh; ``"off"`` for a model with routed experts whose expert parallelism is disabled
+    (the planner's ``expert_parallel_enabled: false``); 1 for a dense model."""
+    if cfg.ep_enabled and cfg.ep_degree:
+        return int(cfg.ep_degree)
+    ensure_engine_on_path()
+    from planner.build import ep_default_enabled
+    return EP_OFF if ep_default_enabled(arch) else 1
+
+
+def cell_entitlement(arch, hw, TP, PP, CP, S, bs, prefill, EP=None, DP=1) -> dict:
     """One cell's entitlement, in the shape the entitlement scripts consume.
 
     Signature-compatible with the retired ``sweep.cell_entitlement``. Returns the engine
@@ -254,10 +340,11 @@ def cell_entitlement(arch, hw, TP, PP, CP, S, bs, prefill, EP=1) -> dict:
     implemented by the Neuron inference stack; ``ShardConfig`` has no PP field). We refuse
     rather than silently ignore a PP>1 request, which would report single-stage latency.
 
-    EP is the old expert-parallel DEGREE. The engine shards routed experts across
-    ``world = TP*DP``, so degree E is expressed as DP=E with EP enabled: routed experts
-    then divide by TP*E while every other class still divides by TP -- the retired
-    engine's split (``routed/(TP*PP*EP)``, ``non_expert/(TP*PP)``) at PP=1.
+    ``DP`` and ``EP`` are the planner's ``data_parallel_size`` and ``expert_parallel_size``
+    (:func:`shard_config_for`): routed experts shard over ``world = TP*DP`` while every other
+    class divides by TP, and ``bs`` is one DP engine's batch -- with DP > 1 the expert block runs
+    on the ``DP*bs`` rows of the gather dispatch. The reported ``EP`` is the resolved degree, or
+    ``"off"`` for an EP-off MoE cell (``EP="off"``: DP independent replicated-expert engines).
     """
     if PP != 1:
         raise ValueError(
@@ -266,26 +353,31 @@ def cell_entitlement(arch, hw, TP, PP, CP, S, bs, prefill, EP=1) -> dict:
             "produced. Re-run with PP=1." % (PP,))
     ensure_engine_on_path()
     from planner.build import cell as _cell
-    from planner.build import ep_default_enabled
+    from planner.cost import load_seconds
     from planner.plan import peak_hbm
-    from planner.shard import ShardConfig
 
     b = bundle_for(arch, hw)
-    # EP-enabled is a property of the MODEL, not of the requested degree: a model with routed
-    # experts is expert-parallel even at degree 1 (the grid is then just the TP group), which is
-    # how `planner.build.build_grid` constructs its own configs. Deriving it from `EP > 1` made
-    # a MoE model at degree 1 look dense to the engine.
-    cfg = ShardConfig(TP=TP, CP=CP, DP=max(int(EP), 1),
-                      ep_enabled=ep_default_enabled(arch))
+    # EP-enabled is a property of the MODEL, not of the requested degree (shard_config_for): a
+    # model with routed experts is expert-parallel even on a single engine, which is how
+    # `planner.build.build_grid` constructs its own configs.
+    cfg = shard_config_for(arch, TP, CP, DP, EP)
     c = _cell(b, cfg, S, bs, prefill)
 
     # Engine-total decomposition, from the SAME per-device totals the step time uses.
     # Weight, KV, and activation are sub-attributions of one HBM stream; the component
     # floor combines their bytes before applying the HBM/TE maximum.
-    bw, te = hw.hbm_bw_bytes_per_s, hw.te_peak_flops
-    wl = c["per_device_weight_bytes"] / bw * 1e3
-    kv = c["per_device_kv_bytes"] / bw * 1e3
-    act = c["per_device_activation_hbm_bytes"] / bw * 1e3
+    te = hw.te_peak_flops
+    # resident bytes by design: the operator table charges every local expert's weights as resident (the all-expert
+    # floor, operator_entitlement.py), so the reconciliation compares like with like; the planner's step streams the
+    # active experts only (``per_device_weight_read_bytes``, its ``expert_weight_read_fraction``). The vocab table is
+    # the exception: the table charges it as the step reads it (an untied model's lm_head table plus one embedding
+    # row per input token, ``embed_read_bytes``), so the embedding rows the step does not read come off here.
+    unread_vocab = sum(r["resident_weight_bytes"] - r["weight_bytes"]
+                       for r in c["components"] if r["component"] == "lm_head")
+    # the HBM times through the planner's one bound (planner.cost.load_seconds: mbu / mbu_kv)
+    wl = load_seconds(c["per_device_weight_bytes"] - unread_vocab, 0.0, hw) * 1e3
+    kv = load_seconds(c["per_device_kv_bytes"], c["per_device_kv_bytes"], hw) * 1e3
+    act = load_seconds(c["per_device_activation_hbm_bytes"], 0.0, hw) * 1e3
     mm = c["per_device_flops"] / te * 1e3
     cm = c["comm_ms"]
     comps = {
@@ -303,7 +395,7 @@ def cell_entitlement(arch, hw, TP, PP, CP, S, bs, prefill, EP=1) -> dict:
     step_ms = c["step_ms"]
     n_tok = (S * bs) if prefill else bs
     out = {
-        "TP": TP, "PP": 1, "CP": CP, "EP": int(EP), "cores": cfg.world,
+        "TP": TP, "PP": 1, "CP": CP, "DP": cfg.DP, "EP": reported_ep(cfg, arch), "cores": cfg.world,
         "bucket": S, "bs": bs, "prefill": prefill,
         **comps,
         "step_ms": step_ms,

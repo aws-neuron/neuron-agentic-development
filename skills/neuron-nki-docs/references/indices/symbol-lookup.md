@@ -11,6 +11,7 @@ Alphabetical index of all public NKI API symbols.
 | `activation` | isa | Scalar & Activation | Apply an activation function on every element of the input tile using Scalar Eng | [→](../programming/api/api-nki-isa-scalar.md#nki-isa-activation) |
 | `activation_reduce` | isa | Scalar & Activation | Perform the same computation as `nisa.activation` and also a reduction along the | [→](../programming/api/api-nki-isa-scalar.md#nki-isa-activation_reduce) |
 | `add` | language | Operators (op specifiers) | Op specifier for add. | [→](../programming/api/api-nki-language-operators.md#nki-language-add) |
+| `AddressRotation` | compiler | Compiler Configuration | Which tensors the compiler can move to a different SBUF address or PSUM bank aft | [→](../programming/api/api-nki-compiler.md#nki-compiler-AddressRotation) |
 | `affine_range` | language | Dimensions & Indexing | Create a sequence for fully unrolled loop iteration. | [→](../programming/api/api-nki-language-dims.md#nki-language-affine_range) |
 | `affine_select` | isa | Utility & Gather | Select elements between an input tile `on_true_tile` and a scalar value `on_fals | [→](../programming/api/api-nki-isa-utility.md#nki-isa-affine_select) |
 | `all` | language | Miscellaneous | Whether all elements along the specified axis (or axes) evaluate to True. | [→](../programming/api/api-nki-language-misc.md#nki-language-all) |
@@ -24,7 +25,10 @@ Alphabetical index of all public NKI API symbols.
 | `all_to_all_v_prepare` | collectives | Collective Communication | Begin a split `all_to_all_v`. | [→](../programming/api/api-nki-collectives.md#nki-collectives-all_to_all_v_prepare) |
 | `all_to_all_v_trigger` | collectives | Collective Communication | Complete a split `all_to_all_v`. | [→](../programming/api/api-nki-collectives.md#nki-collectives-all_to_all_v_trigger) |
 | `alloc_blocks` | language | Tiled & Blocked Layouts | Allocate new storage organized as a grid of tile blocks. | [→](../programming/api/api-nki-language-layout.md#nki-language-alloc_blocks) |
+| `alloc_stream_buffers` | language | Tiled & Blocked Layouts | Allocate reusable on-chip slots while advancing through one view dimension. | [→](../programming/api/api-nki-language-layout.md#nki-language-alloc_stream_buffers) |
 | `alloc_tiles` | language | Tiled & Blocked Layouts | Allocate independent, uninitialized storage organized as a grid of tiles. | [→](../programming/api/api-nki-language-layout.md#nki-language-alloc_tiles) |
+| `Allocation` | compiler | Compiler Configuration | How the compiler assigns SBUF, PSUM and HBM addresses to the tiles of the kernel | [→](../programming/api/api-nki-compiler.md#nki-compiler-Allocation) |
+| `AllocationMode` | compiler | Compiler Configuration | How the new allocation selects an address for each tile (`CompileConfig.experime | [→](../programming/api/api-nki-compiler.md#nki-compiler-AllocationMode) |
 | `ap` | tensor | Tensor Views (NkiTensor methods) | Low-level access pattern override (escape hatch). | [→](../programming/api/api-nki-tensor.md#nki-tensor-ap) |
 | `arctan` | language | Operators (op specifiers) | Op specifier for arctan. | [→](../programming/api/api-nki-language-operators.md#nki-language-arctan) |
 | `bfloat16` | language | Data Types | 16-bit floating-point number (1S,8E,7M). | [→](../programming/api/api-nki-language-types.md#nki-language-bfloat16) |
@@ -43,8 +47,10 @@ Alphabetical index of all public NKI API symbols.
 | `collective_permute_implicit` | collectives | Collective Communication | Send and receive data between ranks in a ring, where sources and destinations ar | [→](../programming/api/api-nki-collectives.md#nki-collectives-collective_permute_implicit) |
 | `collective_permute_implicit_current_processing_rank_id` | collectives | Collective Communication | Returns the rank ID of the data to be processed in the current ring iteration. | [→](../programming/api/api-nki-collectives.md#nki-collectives-collective_permute_implicit_current_processing_rank_id) |
 | `collective_permute_implicit_reduce` | collectives | Collective Communication | Perform an implicit collective permute with reduction in a ring, where sources a | [→](../programming/api/api-nki-collectives.md#nki-collectives-collective_permute_implicit_reduce) |
+| `CompileConfig` | compiler | Compiler Configuration | Per-kernel compile configuration passed to `@nki.jit(compile_config=...)`. | [→](../programming/api/api-nki-compiler.md#nki-compiler-CompileConfig) |
+| `contiguous_indices` | language | Tiled & Blocked Layouts | Return the contiguous coordinate slice owned by one shard. | [→](../programming/api/api-nki-language-layout.md#nki-language-contiguous_indices) |
 | `copy` | language | Operators (op specifiers) | Op specifier for copy. | [→](../programming/api/api-nki-language-operators.md#nki-language-copy) |
-| `core_barrier` | isa | Logical NeuronCore (LNC) | Synchronize execution across multiple NeuronCores by implementing a barrier mech | [→](../programming/api/api-nki-isa-local-collective.md#nki-isa-core_barrier) |
+| `core_barrier` | isa | Logical NeuronCore (LNC) | Synchronize execution across physical NeuronCores sharing an HBM stack. | [→](../programming/api/api-nki-isa-local-collective.md#nki-isa-core_barrier) |
 | `cos` | language | Operators (op specifiers) | Op specifier for cos. | [→](../programming/api/api-nki-language-operators.md#nki-language-cos) |
 | `device_print` | language | Tensor Creation | Print a message with a string prefix followed by the value of a tile. | [→](../programming/api/api-nki-language-creation.md#nki-language-device_print) |
 | `dge_mode` | isa | Miscellaneous | Descriptor Generation Engine mode. | [→](../programming/api/api-nki-isa-misc.md#nki-isa-dge_mode) |
@@ -56,12 +62,12 @@ Alphabetical index of all public NKI API symbols.
 | `dropout` | isa | Miscellaneous | Randomly replace some elements of the input tile `data` with zeros based on inpu | [→](../programming/api/api-nki-isa-misc.md#nki-isa-dropout) |
 | `dropout` | language | Miscellaneous | Randomly zeroes some of the elements of the input tile given a probability rate. | [→](../programming/api/api-nki-language-misc.md#nki-language-dropout) |
 | `ds` | language | Dimensions & Indexing | A `size`-element window starting at `start`. | [→](../programming/api/api-nki-language-dims.md#nki-language-ds) |
-| `dynamic_range` | language | Dimensions & Indexing | Create a sequence for **dynamic** loop iteration. | [→](../programming/api/api-nki-language-dims.md#nki-language-dynamic_range) |
 | `empty_like` | language | Tiled & Blocked Layouts | Allocate independent, uninitialized storage with matching geometry. | [→](../programming/api/api-nki-language-layout.md#nki-language-empty_like) |
 | `engine` | isa | Miscellaneous | Neuron Device engines. | [→](../programming/api/api-nki-isa-misc.md#nki-isa-engine) |
 | `equal` | language | Operators (op specifiers) | Op specifier for equal. | [→](../programming/api/api-nki-language-operators.md#nki-language-equal) |
 | `erf` | language | Operators (op specifiers) | Op specifier for erf. | [→](../programming/api/api-nki-language-operators.md#nki-language-erf) |
 | `erf_dx` | language | Operators (op specifiers) | Op specifier for erf_dx. | [→](../programming/api/api-nki-language-operators.md#nki-language-erf_dx) |
+| `execute` | nki | Tools | Specializes a kernel into a NEFF (Neuron Executable File Format) and executes it | [→](../programming/api/api-nki-tools.md#nki-execute) |
 | `exp` | language | Operators (op specifiers) | Op specifier for exp. | [→](../programming/api/api-nki-language-operators.md#nki-language-exp) |
 | `expand_dim` | tensor | Tensor Views (NkiTensor methods) | Insert a new dimension of size 1 at position `dim`. | [→](../programming/api/api-nki-tensor.md#nki-tensor-expand_dim) |
 | `expand_dims` | language | Miscellaneous | Expand the shape of a tile. | [→](../programming/api/api-nki-language-misc.md#nki-language-expand_dims) |
@@ -78,7 +84,7 @@ Alphabetical index of all public NKI API symbols.
 | `float8_e8m0fnu` | language | Data Types | 8-bit floating-point exponent type (0S,8E,0M) - unsigned, NaN represented by 0xF | [→](../programming/api/api-nki-language-types.md#nki-language-float8_e8m0fnu) |
 | `floor` | language | Operators (op specifiers) | Op specifier for floor. | [→](../programming/api/api-nki-language-operators.md#nki-language-floor) |
 | `fmod` | language | Operators (op specifiers) | Op specifier for fmod. | [→](../programming/api/api-nki-language-operators.md#nki-language-fmod) |
-| `fori_loop` | language | Dimensions & Indexing | Structured for loop with dynamic bounds. | [→](../programming/api/api-nki-language-dims.md#nki-language-fori_loop) |
+| `fori_loop` | language | Dimensions & Indexing | Structured counted loop over `range(lower, upper, step)`. | [→](../programming/api/api-nki-language-dims.md#nki-language-fori_loop) |
 | `gather_flattened` | language | Tensor Creation | Gather elements from data tensor using indices after flattening. | [→](../programming/api/api-nki-language-creation.md#nki-language-gather_flattened) |
 | `gelu` | language | Operators (op specifiers) | Op specifier for gelu. | [→](../programming/api/api-nki-language-operators.md#nki-language-gelu) |
 | `gelu_apprx_sigmoid` | language | Operators (op specifiers) | Op specifier for gelu_apprx_sigmoid. | [→](../programming/api/api-nki-language-operators.md#nki-language-gelu_apprx_sigmoid) |
@@ -89,15 +95,21 @@ Alphabetical index of all public NKI API symbols.
 | `get_pattern` | tensor | Tensor Views (NkiTensor methods) | Return the view's access pattern as `[[stride, count], ...]`. | [→](../programming/api/api-nki-tensor.md#nki-tensor-get_pattern) |
 | `greater` | language | Operators (op specifiers) | Op specifier for greater. | [→](../programming/api/api-nki-language-operators.md#nki-language-greater) |
 | `greater_equal` | language | Operators (op specifiers) | Op specifier for greater_equal. | [→](../programming/api/api-nki-language-operators.md#nki-language-greater_equal) |
+| `grid_element_offset` | language | Tiled & Blocked Layouts | Interpret one grid key as a source-axis element offset. | [→](../programming/api/api-nki-language-layout.md#nki-language-grid_element_offset) |
+| `GridElementOffset` | language | Tiled & Blocked Layouts | Mark a grid index expressed in source-element units. | [→](../programming/api/api-nki-language-layout.md#nki-language-GridElementOffset) |
 | `hbm` | language | Data Movement & Memory | HBM - Alias of private_hbm. | [→](../programming/api/api-nki-language-memory.md#nki-language-hbm) |
+| `if_else` | language | Dimensions & Indexing | Run one callback according to a scalar condition. | [→](../programming/api/api-nki-language-dims.md#nki-language-if_else) |
 | `indirect` | tensor | Tensor Views (NkiTensor methods) | Create an indirect tensor view for Tensor Indirection (TI). | [→](../programming/api/api-nki-tensor.md#nki-tensor-indirect) |
+| `instruction` | isa | Miscellaneous | Reference an instruction by its name or tensor debug names. | [→](../programming/api/api-nki-isa-misc.md#nki-isa-instruction) |
 | `int16` | language | Data Types | 16-bit signed integer number. | [→](../programming/api/api-nki-language-types.md#nki-language-int16) |
 | `int32` | language | Data Types | 32-bit signed integer number. | [→](../programming/api/api-nki-language-types.md#nki-language-int32) |
 | `int64` | language | Data Types | 64-bit signed integer number. | [→](../programming/api/api-nki-language-types.md#nki-language-int64) |
 | `int8` | language | Data Types | 8-bit signed integer number. | [→](../programming/api/api-nki-language-types.md#nki-language-int8) |
+| `interleaved_indices` | language | Tiled & Blocked Layouts | Return the round-robin coordinate slice owned by one shard. | [→](../programming/api/api-nki-language-layout.md#nki-language-interleaved_indices) |
 | `invert` | language | Operators (op specifiers) | Op specifier for invert. | [→](../programming/api/api-nki-language-operators.md#nki-language-invert) |
 | `iota` | isa | Utility & Gather | Generate a constant literal pattern into SBUF using GpSimd Engine. | [→](../programming/api/api-nki-isa-utility.md#nki-isa-iota) |
 | `is_contiguous` | tensor | Tensor Views (NkiTensor methods) | Return True if the view covers storage contiguously (row-major order). | [→](../programming/api/api-nki-tensor.md#nki-tensor-is_contiguous) |
+| `is_finite` | language | Operators (op specifiers) | Op specifier for is_finite. | [→](../programming/api/api-nki-language-operators.md#nki-language-is_finite) |
 | `is_indirect` | tensor | Tensor Views (NkiTensor methods) | Return True if this view already uses indirect addressing. | [→](../programming/api/api-nki-tensor.md#nki-tensor-is_indirect) |
 | `jit` | nki | Tools | Just-in-time compile a top-level NKI function to run on NeuronDevices. | [→](../programming/api/api-nki-tools.md#nki-jit) |
 | `left_shift` | language | Operators (op specifiers) | Op specifier for left_shift. | [→](../programming/api/api-nki-language-operators.md#nki-language-left_shift) |
@@ -123,7 +135,10 @@ Alphabetical index of all public NKI API symbols.
 | `minimum` | language | Operators (op specifiers) | Op specifier for minimum. | [→](../programming/api/api-nki-language-operators.md#nki-language-minimum) |
 | `mish` | language | Operators (op specifiers) | Op specifier for mish. | [→](../programming/api/api-nki-language-operators.md#nki-language-mish) |
 | `mod` | language | Operators (op specifiers) | Op specifier for mod. | [→](../programming/api/api-nki-language-operators.md#nki-language-mod) |
+| `multi_rank_execute` | nki | Tools | Specializes a kernel into a NEFF (Neuron Executable File Format) and executes it | [→](../programming/api/api-nki-tools.md#nki-multi_rank_execute) |
+| `multi_rank_simulate` | nki | Tools | Run a kernel across multiple ranks in one CPU process. | [→](../programming/api/api-nki-tools.md#nki-multi_rank_simulate) |
 | `multiply` | language | Operators (op specifiers) | Op specifier for multiply. | [→](../programming/api/api-nki-language-operators.md#nki-language-multiply) |
+| `MultiRankExecutionError` | nki | Errors | Raised when one or more ranks fail during multi-rank execution. | [→](../programming/api/api-nki-errors.md#nki-MultiRankExecutionError) |
 | `nc_find_index8` | isa | Tensor Engine | Find indices of the 8 given vals in each partition of the data tensor. | [→](../programming/api/api-nki-isa-tensor.md#nki-isa-nc_find_index8) |
 | `nc_match_replace8` | isa | Tensor Engine | Replace first occurrence of each value in `vals` with `imm` in `data` using the  | [→](../programming/api/api-nki-isa-tensor.md#nki-isa-nc_match_replace8) |
 | `nc_matmul` | isa | Tensor Engine | Compute `dst = stationary.T @ moving` matrix multiplication using Tensor Engine. | [→](../programming/api/api-nki-isa-tensor.md#nki-isa-nc_matmul) |
@@ -136,12 +151,16 @@ Alphabetical index of all public NKI API symbols.
 | `negative` | language | Operators (op specifiers) | Op specifier for negative. | [→](../programming/api/api-nki-language-operators.md#nki-language-negative) |
 | `NkiBlockGrid` | language | Tiled & Blocked Layouts | A tensor view navigated in block coordinates. | [→](../programming/api/api-nki-language-layout.md#nki-language-NkiBlockGrid) |
 | `NkiGrid` | language | Tiled & Blocked Layouts | Base class for tensor views organized into tiles or blocks. | [→](../programming/api/api-nki-language-layout.md#nki-language-NkiGrid) |
+| `NkiInstruction` | isa | Miscellaneous | Handle or named reference to a NKI instruction. | [→](../programming/api/api-nki-isa-misc.md#nki-isa-NkiInstruction) |
+| `NkiStreamBuffers` | language | Tiled & Blocked Layouts | A reusable pool of on-chip slots addressed by logical stream iteration. | [→](../programming/api/api-nki-language-layout.md#nki-language-NkiStreamBuffers) |
 | `NkiTileGrid` | language | Tiled & Blocked Layouts | A tensor view navigated in tile coordinates. | [→](../programming/api/api-nki-language-layout.md#nki-language-NkiTileGrid) |
+| `NkiValidationError` | isa | Errors | Raised when hardware constraints are violated. | [→](../programming/api/api-nki-errors.md#nki-isa-NkiValidationError) |
 | `nonzero_with_count` | isa | Miscellaneous | Find indices of nonzero elements in an input tensor and their total count using  | [→](../programming/api/api-nki-isa-misc.md#nki-isa-nonzero_with_count) |
 | `not_equal` | language | Operators (op specifiers) | Op specifier for not_equal. | [→](../programming/api/api-nki-language-operators.md#nki-language-not_equal) |
 | `num_programs` | language | Dimensions & Indexing | Number of SPMD programs along the given axes in the launch grid. | [→](../programming/api/api-nki-language-dims.md#nki-language-num_programs) |
 | `ones` | language | Tensor Creation | Create a new tensor of given shape and dtype on the specified buffer, filled wit | [→](../programming/api/api-nki-language-creation.md#nki-language-ones) |
 | `oob_mode` | isa | Miscellaneous | Out-of-bounds access mode. | [→](../programming/api/api-nki-isa-misc.md#nki-isa-oob_mode) |
+| `OptLevel` | compiler | Compiler Configuration | How many optimizations the compiler applies in the new flow (`CompileConfig.opt_ | [→](../programming/api/api-nki-compiler.md#nki-compiler-OptLevel) |
 | `permute` | tensor | Tensor Views (NkiTensor methods) | Reorder tensor dimensions. | [→](../programming/api/api-nki-tensor.md#nki-tensor-permute) |
 | `power` | language | Operators (op specifiers) | Op specifier for power. | [→](../programming/api/api-nki-language-operators.md#nki-language-power) |
 | `prelu` | language | Operators (op specifiers) | Op specifier for prelu. | [→](../programming/api/api-nki-language-operators.md#nki-language-prelu) |
@@ -168,6 +187,7 @@ Alphabetical index of all public NKI API symbols.
 | `register_load` | isa | Miscellaneous | Load a scalar value from memory (HBM or SBUF) into a virtual register. | [→](../programming/api/api-nki-isa-misc.md#nki-isa-register_load) |
 | `register_move` | isa | Miscellaneous | Move a value into a virtual register. | [→](../programming/api/api-nki-isa-misc.md#nki-isa-register_move) |
 | `register_store` | isa | Miscellaneous | Store the value from a virtual register into memory (HBM/SBUF). | [→](../programming/api/api-nki-isa-misc.md#nki-isa-register_store) |
+| `reinterpret_cast` | tensor | Tensor Views (NkiTensor methods) | Alias for `view`. | [→](../programming/api/api-nki-tensor.md#nki-tensor-reinterpret_cast) |
 | `relu` | language | Operators (op specifiers) | Op specifier for relu. | [→](../programming/api/api-nki-language-operators.md#nki-language-relu) |
 | `ReplicaGroup` | collectives | Collective Communication | The set of ranks a collective is executed on, as a list of rank-lists. | [→](../programming/api/api-nki-collectives.md#nki-collectives-ReplicaGroup) |
 | `reshape` | tensor | Tensor Views (NkiTensor methods) | Reshape the tensor to a new shape without copying data. | [→](../programming/api/api-nki-tensor.md#nki-tensor-reshape) |
@@ -178,11 +198,14 @@ Alphabetical index of all public NKI API symbols.
 | `rng` | isa | Miscellaneous | Generate pseudo random numbers using the Vector or GpSimd Engine. | [→](../programming/api/api-nki-isa-misc.md#nki-isa-rng) |
 | `rsqrt` | language | Operators (op specifiers) | Op specifier for rsqrt. | [→](../programming/api/api-nki-language-operators.md#nki-language-rsqrt) |
 | `sbuf` | language | Data Movement & Memory | State Buffer - Only visible to each individual kernel instance in the SPMD grid. | [→](../programming/api/api-nki-language-memory.md#nki-language-sbuf) |
+| `scalar_alu` | isa | Miscellaneous | Apply a binary integer operation to two scalar values. | [→](../programming/api/api-nki-isa-misc.md#nki-isa-scalar_alu) |
 | `scalar_load` | isa | Miscellaneous | Load a scalar value from a 1x1 tensor. | [→](../programming/api/api-nki-isa-misc.md#nki-isa-scalar_load) |
 | `scalar_store` | isa | Miscellaneous | Store a scalar value to a 1x1 tensor in memory. | [→](../programming/api/api-nki-isa-misc.md#nki-isa-scalar_store) |
 | `scalar_tensor_tensor` | isa | Tensor Engine | Apply two math operators in sequence using Vector Engine: `(data <op0> operand0) | [→](../programming/api/api-nki-isa-tensor.md#nki-isa-scalar_tensor_tensor) |
+| `SchedulingHeuristic` | compiler | Compiler Configuration | How the new scheduling selects the next instruction from the ready instructions  | [→](../programming/api/api-nki-compiler.md#nki-compiler-SchedulingHeuristic) |
 | `select` | tensor | Tensor Views (NkiTensor methods) | Select a single element along a dimension, removing it. | [→](../programming/api/api-nki-tensor.md#nki-tensor-select) |
 | `select_reduce` | isa | Miscellaneous | Selectively copy elements from either `on_true` or `on_false` to the destination | [→](../programming/api/api-nki-isa-misc.md#nki-isa-select_reduce) |
+| `self_index_in_replica_group` | collectives | Collective Communication | Get the caller's index within its own rank list of `replica_group`. | [→](../programming/api/api-nki-collectives.md#nki-collectives-self_index_in_replica_group) |
 | `sendrecv` | isa | Logical NeuronCore (LNC) | Perform point-to-point communication between NeuronCores by sending and receivin | [→](../programming/api/api-nki-isa-local-collective.md#nki-isa-sendrecv) |
 | `sendrecv_compute` | isa | Logical NeuronCore (LNC) | Perform point-to-point communication between NeuronCores and reduce the local an | [→](../programming/api/api-nki-isa-local-collective.md#nki-isa-sendrecv_compute) |
 | `sequence_bounds` | isa | Miscellaneous | Compute the sequence bounds for a given set of segment IDs using GpSIMD Engine. | [→](../programming/api/api-nki-isa-misc.md#nki-isa-sequence_bounds) |
@@ -194,15 +217,17 @@ Alphabetical index of all public NKI API symbols.
 | `sign` | language | Operators (op specifiers) | Op specifier for sign. | [→](../programming/api/api-nki-language-operators.md#nki-language-sign) |
 | `silu` | language | Operators (op specifiers) | Op specifier for silu. | [→](../programming/api/api-nki-language-operators.md#nki-language-silu) |
 | `silu_dx` | language | Operators (op specifiers) | Op specifier for silu_dx. | [→](../programming/api/api-nki-language-operators.md#nki-language-silu_dx) |
+| `simulate` | nki | Tools | Create a CPU-simulated version of an NKI kernel. | [→](../programming/api/api-nki-tools.md#nki-simulate) |
 | `sin` | language | Operators (op specifiers) | Op specifier for sin. | [→](../programming/api/api-nki-language-operators.md#nki-language-sin) |
 | `slice` | tensor | Tensor Views (NkiTensor methods) | Slice along a single dimension. | [→](../programming/api/api-nki-tensor.md#nki-tensor-slice) |
 | `softmax` | language | Miscellaneous | Softmax activation function on the input, element-wise. | [→](../programming/api/api-nki-language-misc.md#nki-language-softmax) |
 | `softplus` | language | Operators (op specifiers) | Op specifier for softplus. | [→](../programming/api/api-nki-language-operators.md#nki-language-softplus) |
+| `SpecializationConfig` | compiler | Compiler Configuration | Per-kernel specialization-time config passed to `@nki.jit(specialization_config= | [→](../programming/api/api-nki-compiler.md#nki-compiler-SpecializationConfig) |
 | `sqrt` | language | Operators (op specifiers) | Op specifier for sqrt. | [→](../programming/api/api-nki-language-operators.md#nki-language-sqrt) |
 | `square` | language | Operators (op specifiers) | Op specifier for square. | [→](../programming/api/api-nki-language-operators.md#nki-language-square) |
 | `squeeze_dim` | tensor | Tensor Views (NkiTensor methods) | Remove a dimension of size 1. | [→](../programming/api/api-nki-tensor.md#nki-tensor-squeeze_dim) |
 | `static_range` | language | Dimensions & Indexing | Create a sequence for fully unrolled loop iteration. | [→](../programming/api/api-nki-language-dims.md#nki-language-static_range) |
-| `store` | language | Tensor Creation | Store into a tensor on device memory (HBM) from on-chip memory (SBUF). | [→](../programming/api/api-nki-language-creation.md#nki-language-store) |
+| `store` | language | Tensor Creation | Store into a tensor on device memory (HBM) from on-chip memory (SBUF or PSUM). | [→](../programming/api/api-nki-language-creation.md#nki-language-store) |
 | `subtract` | language | Operators (op specifiers) | Op specifier for subtract. | [→](../programming/api/api-nki-language-operators.md#nki-language-subtract) |
 | `sum` | language | Miscellaneous | Sum of elements along the specified axis (or axes) of the input. | [→](../programming/api/api-nki-language-misc.md#nki-language-sum) |
 | `tan` | language | Operators (op specifiers) | Op specifier for tan. | [→](../programming/api/api-nki-language-operators.md#nki-language-tan) |
@@ -210,7 +235,7 @@ Alphabetical index of all public NKI API symbols.
 | `tensor_copy` | isa | Data Movement & Memory | Create a copy of `src` tile within NeuronCore on-chip SRAMs using Vector, Scalar | [→](../programming/api/api-nki-isa-memory.md#nki-isa-tensor_copy) |
 | `tensor_copy_predicated` | isa | Tensor Engine | Conditionally copy elements from the `src` tile to the `dst` tile on SBUF / PSUM | [→](../programming/api/api-nki-isa-tensor.md#nki-isa-tensor_copy_predicated) |
 | `tensor_partition_reduce` | isa | Tensor Engine | Apply a reduction operation across partitions of an input `data` tile using GpSi | [→](../programming/api/api-nki-isa-tensor.md#nki-isa-tensor_partition_reduce) |
-| `tensor_reduce` | isa | Tensor Engine | Apply a reduction operation to the free axes of an input `data` tile using Vecto | [→](../programming/api/api-nki-isa-tensor.md#nki-isa-tensor_reduce) |
+| `tensor_reduce` | isa | Tensor Engine | Apply a reduction operation to the free axes of an input `data` tile. | [→](../programming/api/api-nki-isa-tensor.md#nki-isa-tensor_reduce) |
 | `tensor_scalar` | isa | Tensor Engine | Apply up to two math operators to the input `data` tile by broadcasting scalar/v | [→](../programming/api/api-nki-isa-tensor.md#nki-isa-tensor_scalar) |
 | `tensor_scalar_cumulative` | isa | Tensor Engine | Perform tensor-scalar arithmetic operation with cumulative reduction using Vecto | [→](../programming/api/api-nki-isa-tensor.md#nki-isa-tensor_scalar_cumulative) |
 | `tensor_scalar_reduce` | isa | Tensor Engine | Perform the same computation as `nisa.tensor_scalar` with one math operator and  | [→](../programming/api/api-nki-isa-tensor.md#nki-isa-tensor_scalar_reduce) |

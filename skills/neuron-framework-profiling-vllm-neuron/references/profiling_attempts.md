@@ -407,3 +407,34 @@ request for `neuron-explorer capture --input-pool-manifest` (external file:
 For 12L Gemma4 the 40-input allocation still fits standalone — Method 2 works
 at reduced layer count, which is what `gemma4_walkthrough.md` uses.
 
+---
+
+## Disaggregated (DI) attempts
+
+Findings from profiling existing DI deployments: a 2-prefill / 2-decode-node gigakernel
+(collectives across 128 ranks), and single-node 1P1D gemma4-31B TP16 (decode, prefill and
+both roles) and gpt-oss-20b TP8 (decode).
+Recipe: [serve_profiling.md → Profiling a DI deployment](serve_profiling.md#profiling-a-di-deployment).
+
+- **17. `delay=0` → cold first round** (180 ms against ~67 ms) →
+  [arming table](serve_profiling.md#capturing-steady-state-decode).
+- **18. `delay=5` → nothing captured**: the window held fewer target executions than
+  `delay + max` → choose the window from the observed count
+  ([arming table](serve_profiling.md#capturing-steady-state-decode)).
+- **19. `delay=5 max=4` at 1M context → 2 skewed + 2 steady rounds** →
+  [`max_iterations >= 4` on multi-node](serve_profiling.md#multi-rank--multi-node-capture).
+- **20. Bracketing a live request → barrier NEFF** → set the target hash (SKILL.md →
+  *Verify the capture before handing it off*).
+- **21. Offline recapture of the multi-node NEFF → not possible** →
+  [in-server only](serve_profiling.md#multi-rank--multi-node-capture).
+- **22. `delay=200 max=4` (gpt-oss) or a mid-decode stop → status 1005, no files** →
+  [delay 0 / max 0, start and stop on idle](traps.md#status-1005-execution-locked).
+- **23. delay 0 / max 0 on idle → device trace stops after 16 of 234 rounds** (the 16th cut
+  at 8.3 ms; NTFF 4.75 GB) → [a full profiler buffer](traps.md#truncated-executions-and-the-instruction-buffer).
+- **24. Prefill role, `delay=0 max=2` → 1 of 4 queued prefills**: zero-token KV-drain steps
+  used up the count → [prefill row, delay 0 / max 0 with explicit stop](serve_profiling.md#capturing-steady-state-decode).
+- **25. Prefill role, default buffers → no complete execution** (8,388,571 instructions =
+  the 2^23 cap, 694.7 of 735 ms), still `accept` before the capacity check →
+  [`INSTRUCTION_MB=512`](serve_profiling.md#making-room-for-the-profiler-on-large-models).
+- **26. Arming through `toy_proxy_server.py` → HTTP 500 although both roles started** →
+  [arm each role on its own port](serve_profiling.md#profiling-a-di-deployment).

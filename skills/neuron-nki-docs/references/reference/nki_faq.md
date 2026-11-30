@@ -73,7 +73,7 @@ See nki.simulate for a code example.
 
 ## How can I optimize my NKI kernel?
 
-To learn how to optimize your NKI kernel, see the [NKI Performance Optimizations](../optimization/nki_perf_guide.md#nki-perf-guide).
+To learn how to optimize your NKI kernel, see the [NKI Performance Optimizations](../deep-dives/nki_perf_guide.md#nki-performance-optimizations).
 
 ## Does NKI support entire Neuron instruction set?
 

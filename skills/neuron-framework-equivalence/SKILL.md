@@ -36,7 +36,7 @@ Its SHA256 uses compact JSON (`sort_keys=True`, `separators=(",", ":")`) and mus
 `execution_identity` and `source_attempt_id`, backed by this attempt's native artifacts. The
 runner verifies the prepared task's grant digest and compares the target identity/configuration
 with that granted source. Generate it through the
-existing serving lifecycle with the exact granted config. The comparison command does not
+existing serving lifecycle with the exact granted config. Hardware results also report `observed_config.devices`: the sorted `/dev/neuronN` device IDs the run could access, equal to `grant.resources.devices` (device IDs, not the logical NeuronCore IDs in `NEURON_VISIBLE_DEVICES`), plus `observed_config.external_reservation_id` from the grant; the controller rejects a measured result without them. The comparison command does not
 launch another server. Candidate inference runs again after compiler/source/config changes.
 
 The runner collects tokens without logits or scores. The cache is limited to 16 entries and
@@ -128,15 +128,16 @@ Set `SCRIPTS_DIR` to the absolute path of this skill's `scripts/` directory.
 
 ## vLLM-Neuron Targets: Version Pin + PYTHONPATH
 
-This skill's `vllm_neuron` adapter is **pinned to vLLM `0.29.0`** and the **vLLM-Neuron plugin `0.29.0`** line (two independently-versioned packages; the pins live in `scripts/adapters/vllm_neuron.py` as `PINNED_VLLM_VERSION` and `PINNED_VLLM_NEURON_VERSION`). When the target stack is vLLM-Neuron:
+This skill's `vllm_neuron` adapter is **pinned to vLLM `0.32.0`** and the **vLLM-Neuron plugin `0.32.0`** line (two independently-versioned packages; the pins live in `scripts/adapters/vllm_neuron.py` as `PINNED_VLLM_VERSION` and `PINNED_VLLM_NEURON_VERSION`). When the target stack is vLLM-Neuron:
 
-- **Version check is automatic.** `get_adapter()` calls `adapter.check_environment()` immediately after construction. If the installed `vllm` or `vllm-neuron` plugin is not on the `0.29` line, or `vllm_neuron` is not importable, the run **exits early with a clear message** — no cryptic mid-stage `AssertionError: Current vLLM config is not set.`
-- **Match kernel and compiler LNC before device stages.** The 0.29 V2 runner reads
-  `NEURON_LOGICAL_NC_CONFIG`. When the selected QKV path in
-  `functional/attention/qkv.py` launches `wrapped_kernel[2]`, export
-  `NEURON_LOGICAL_NC_CONFIG=2` and remove conflicting LNC=1 compiler options from
-  `NEURON_CC_FLAGS` and `neuron_config.compiler_args`, including at TP=1.
-  Compiling that kernel at LNC=1 fails with `NCC_ENKI003`.
+- **Version check is automatic.** `get_adapter()` calls `adapter.check_environment()` immediately after construction. If the installed `vllm` or `vllm-neuron` plugin is not on the `0.32` line, or `vllm_neuron` is not importable, the run **exits early with a clear message** — no cryptic mid-stage `AssertionError: Current vLLM config is not set.`
+- **Set one LNC before device stages.** vLLM-Neuron 0.32 reads
+  `NEURON_LOGICAL_NC_CONFIG` for both the NKI launch grids (the QKV kernel in
+  `functional/attention/qkv.py` launches `wrapped_kernel[get_logical_nc_config()]`) and
+  the compiler's `--logical-nc-config`. Unset, it now defaults to **1** (0.29 defaulted
+  to 2), so export `NEURON_LOGICAL_NC_CONFIG=2` explicitly for an LNC=2 target. Keep any
+  LNC option in `NEURON_CC_FLAGS` and `neuron_config.compiler_args` equal to it,
+  including at TP=1: a kernel compiled at a different LNC fails with `NCC_ENKI003`.
 - **Editable install must be on PYTHONPATH.** `vllm_neuron` is a local editable install, and vLLM's plugin entry point (`vllm_neuron:register`) imports it. Prepend `VLLM_NEURON_DIR` to `PYTHONPATH` on **every** stage command for vLLM-Neuron targets:
 
   ```bash
@@ -208,7 +209,7 @@ Stages 0–4 hardware-free as a contiguous block.
 
 Execute in this exact order. Each step has a single command to run.
 
-> **vLLM-Neuron targets:** prepend `{VLLM_NEURON_DIR}:` to the `PYTHONPATH` of every command below (e.g. `PYTHONPATH={VLLM_NEURON_DIR}:{SCRIPTS_DIR} python3 ...`). The adapter's automatic version check will exit early if `vllm` is off the pinned `0.29` line. See [vLLM-Neuron Targets](#vllm-neuron-targets-version-pin--pythonpath) above.
+> **vLLM-Neuron targets:** prepend `{VLLM_NEURON_DIR}:` to the `PYTHONPATH` of every command below (e.g. `PYTHONPATH={VLLM_NEURON_DIR}:{SCRIPTS_DIR} python3 ...`). The adapter's automatic version check will exit early if `vllm` is off the pinned `0.32` line. See [vLLM-Neuron Targets](#vllm-neuron-targets-version-pin--pythonpath) above.
 
 ### Step 1: Stage 0 — Build Model Trees
 

@@ -233,7 +233,7 @@ if __name__ == "__main__":
 Click the links to download source code of the kernels and the testing code
 discussed in this tutorial.
 
-* NKI baremetal implementation: [`average_pool2d_nki_kernels.py`](../../downloads/average_pool2d_nki_kernels.py)
+* NKI standalone implementation (an `@nki.jit` kernel called directly on NumPy arrays): [`average_pool2d_nki_kernels.py`](../../downloads/average_pool2d_nki_kernels.py)
 
 * 
 PyTorch implementation: [`average_pool2d_torch.py`](../../downloads/average_pool2d_torch.py)
@@ -251,7 +251,7 @@ You can also view the source code in the GitHub repository [nki_samples](https:/
 
 ### Example usage of the scripts:
 
-Run NKI baremetal implementation:
+Run the NKI standalone implementation:
 
 
 ```python

@@ -25,7 +25,7 @@ than the hardware maximums (K=128, M=128, N=512).
 ### Setup
 
 ```python
-import pandas as pd, numpy as np, os, re
+import pandas as pd, numpy as np, os
 
 NE = os.path.expanduser("~/.local/share/neuron-profile/profiles/global")
 profile = "my-kernel"  # replace with your profile name
@@ -100,30 +100,40 @@ active time producing bf16-equivalent FLOPs at peak rate.
 
 ## Step 2: Localize — which source lines use undersized tiles?
 
-Extract K, M, N from the `operands` field on each MATMUL instruction.
-The field encodes `K*M` as the trailing pair and N as the first element
-of the `src` stride.
+Read K, M, N from typed `Instruction` columns. neuron-explorer decodes them from the
+instruction's ISA representation, so don't parse the raw `operands` text (see
+`/neuron-explorer-profile-schema` for the field definitions):
+
+| Dim | Meaning | Schema field |
+|---|---|---|
+| K | contraction = active PE rows | MATMUL `partition_dimension` |
+| N | moving-matrix free extent | MATMUL `free_dimension` |
+| M | stationary-matrix free extent | `free_dimension` of the `LDWEIGHTS` that loaded the stationary weights: the most recent one before the MATMUL on the same `pcore_idx` / `engine_instance_idx` |
 
 ```python
-def extract_matmul_dims(operands_str):
-    km = re.search(r'(\d+)\*(\d+)\s*$', operands_str)
-    if not km:
-        return None, None, None
-    K, M = int(km.group(1)), int(km.group(2))
-    src = re.search(r'src=\S+\[[\d,\-]+\]\[(\d+),', operands_str)
-    N = int(src.group(1)) if src else None
-    return K, M, N
+te = inst[inst['engine'] == 'Tensor']
+ldweights = (te[te['opcode'] == 'LDWEIGHTS']
+             [['pcore_idx', 'engine_instance_idx', 'start_ts', 'free_dimension']]
+             .rename(columns={'start_ts': 'ldweights_ts', 'free_dimension': 'M'}))
+tiles = pd.merge_asof(matmuls.sort_values('start_ts'), ldweights.sort_values('ldweights_ts'),
+                      left_on='start_ts', right_on='ldweights_ts',
+                      by=['pcore_idx', 'engine_instance_idx'], direction='backward')
+tiles['K'] = tiles['partition_dimension']
+tiles['N'] = tiles['free_dimension']
 
-for src, grp in matmuls.groupby('bir_debug_info_source_location'):
-    K, M, N = extract_matmul_dims(grp.iloc[0]['operands'])
+for src, grp in tiles.groupby('bir_debug_info_source_location'):
+    K, M, N = (grp.iloc[0][dim] for dim in ('K', 'M', 'N'))
     n = len(grp)
     total_flops = grp['adjusted_flops'].sum()
     pct = total_flops / hw_flops * 100
 
     print(f"  {src}")
     print(f"    tiles={n}, {pct:.0f}% of hw_flops")
-    print(f"    K={K}/128  M={M}/128  N={N}/512")
+    print(f"    K={K:.0f}/128  M={M:.0f}/128  N={N:.0f}/512")
 ```
+
+Sanity check: for a bf16 matmul `raw_flops == 2·K·M·N`. An FP32 matmul lowers to two
+`FP32_LO_HI` instructions that each record half the logical FLOPs.
 
 Source lines where any dimension is below its maximum are producing fewer
 FLOPs per tile than the hardware can sustain per initiation interval. M
@@ -209,10 +219,10 @@ of 2048 tiles.
 
 ## Known issues
 
-- **`Instruction.operands` format**: The `K*M` trailing pair and `src`
-  stride encoding are observed on neuron-explorer 2.22+. The format is
-  not documented and may change in future versions. Validate the
-  extraction on a known tile size before relying on it.
+- **Tile dimensions come from the schema, not `operands`.** `partition_dimension` and
+  `free_dimension` are null when neuron-explorer cannot decode them for an instruction.
+  If they are missing or null for MATMULs, report the tile dimensions as unavailable for
+  this profile rather than parsing the undocumented `operands` string.
 
 - **TRANSPOSE MATMULs**: Both steps include TRANSPOSE MATMULs in the
   totals. Step 2 will show transpose source lines with their tile

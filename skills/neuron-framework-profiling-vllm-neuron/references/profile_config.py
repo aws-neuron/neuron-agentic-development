@@ -14,10 +14,13 @@ REQUIRED_ENV = ("VLLM_NEURON_VENV_PATH", "VLLM_NEURON_DIR", "TARGET_MODEL")
 # into manifest.json ("model_env") to make a run self-describing and two runs' compile keys
 # diffable. Two unioned sources:
 #   * explicit (authoritative):  export PROFILE_MODEL_ENV="NAME1 NAME2 ..."
-#       — use for anything not matched by the prefixes below, e.g.
-#         VLLM_NEURON_DISABLE_INPUT_DEDUP, NEURON_VISIBLE_DEVICES, NEURON_PLATFORM_TARGET_OVERRIDE.
+#       — use for anything not matched below, e.g. VLLM_NEURON_DISABLE_INPUT_DEDUP.
 #   * default prefix allowlist (best-effort convenience): any env var starting with one of:
 _MODEL_ENV_PREFIXES = ("GEMMA4_", "VLLM_NEURON_BACKEND_")
+#   * always recorded when set: the device window and platform target. They vanish with the
+#     process at teardown, and they are the evidence that replicas were isolated (lesson E13).
+_MODEL_ENV_NAMES = ("NEURON_VISIBLE_DEVICES", "NEURON_RT_VISIBLE_CORES",
+                    "NEURON_PLATFORM_TARGET_OVERRIDE", "NEURON_LOGICAL_NC_CONFIG")
 
 
 def _capture_model_env() -> dict:
@@ -27,6 +30,7 @@ def _capture_model_env() -> dict:
     for tok in os.environ.get("PROFILE_MODEL_ENV", "").replace(",", " ").split():
         names.add(tok)
     names.update(k for k in os.environ if k.startswith(_MODEL_ENV_PREFIXES))
+    names.update(_MODEL_ENV_NAMES)
     return {k: os.environ[k] for k in sorted(names) if k in os.environ}
 
 
@@ -80,7 +84,7 @@ def resolve_config(phase: str, run_name: str) -> dict:
 
     if phase == "prefill":
         # OSL / CONC / NPROMPTS are PINNED — the mode is a single-shot prefill dispatch.
-        cfg.update(OSL=1, CONC=1, NPROMPTS=1)
+        cfg.update(OSL=1, CONC=1, NPROMPTS=1, PREFILL_WARMUPS=geti("PREFILL_WARMUPS", 1))
     else:  # decode
         cfg.update(
             OSL=geti("OSL", 1024),
@@ -180,8 +184,13 @@ def resolve_config_from_spec(phase_arg: str, run_name: str, spec_path: str) -> d
         "INPUT_MODE": True,
         "RUN_SPEC_SRC": spec_path,
         "ATTEMPT_ID": spec.get("attempt_id"),
+        # Optional capture expectations, e.g. {"target_neff_hash": "<hex>"}; checked by
+        # validate_capture. Not a serving axis, so it stays outside serve_config.
+        "CAPTURE": spec.get("capture", {}),
     }
-    if not is_pf:
+    if is_pf:
+        cfg["PREFILL_WARMUPS"] = wl.get("prefill_warmups", 1)
+    else:
         cfg["STEADY_STATE_BS"] = wl.get("steady_state_bs", cfg["CONC"])
     return cfg
 
@@ -226,10 +235,16 @@ def apply_serve_env(cfg: dict) -> dict:
     if os.environ.get("VLLM_CACHE_ROOT"):
         delta["VLLM_CACHE_ROOT"] = os.environ["VLLM_CACHE_ROOT"]
 
-    # compile-time debug info baked into the NEFFs (source attribution for analysis)
-    setdef("XLA_IR_DEBUG", "1")
-    setdef("XLA_HLO_DEBUG", "1")
-    setdef("NEURON_FRAMEWORK_DEBUG", "1")
+    # Compile-time debug env. On the native torch.compile backend (vLLM-Neuron's default)
+    # none of these changes the NEFF: on vllm-neuron 0.32 the NEFFs compiled with all
+    # four on/off combinations of XLA_IR_DEBUG+XLA_HLO_DEBUG and NEURON_FRAMEWORK_DEBUG
+    # were byte-identical, with identical attribution coverage after ingest. They are
+    # read only on the torch-xla route, where they are compile-cache-key inputs, so they
+    # are passed through when the caller sets them (to match that deployment's compile)
+    # and never defaulted.
+    for name in ("XLA_IR_DEBUG", "XLA_HLO_DEBUG", "NEURON_FRAMEWORK_DEBUG"):
+        if os.environ.get(name):
+            delta[name] = os.environ[name]
 
     # DGE notifications: off by default (floods MoE decode capture; can hang tight-KV
     # dense models). Set ENABLE_DGE=1 for dense-model DMA-efficiency analysis.
@@ -296,6 +311,38 @@ def build_serve_config(cfg: dict) -> dict:
     }
 
 
+# Every serve_config key build_serve_argv turns into a flag. A key outside this set used to
+# be dropped silently, so run_spec.json recorded a setting the launch never used (e.g. a
+# lowered gpu_memory_utilization for profiler headroom). Now it is an error. Keys starting
+# with "_" and "config_id" are metadata and are never emitted.
+SERVE_CONFIG_KEYS = frozenset({
+    "model", "port", "tensor_parallel_size", "data_parallel_size", "dtype", "kv_cache_dtype",
+    "max_model_len", "max_num_batched_tokens", "max_num_seqs", "num_gpu_blocks_override",
+    "gpu_memory_utilization", "additional_config", "profiler_config", "block_size",
+    "optimization_level", "kv_transfer_config", "limit_mm_per_prompt", "hf_overrides",
+    "enable_prefix_caching", "async_scheduling", "host", "enable_expert_parallel",
+    "decode_context_parallel_size", "cp_kv_cache_interleave_size",
+})
+_METADATA_KEYS = frozenset({"config_id"})
+
+
+def validate_serve_config(sc: dict) -> None:
+    unknown = sorted(key for key in sc if key not in SERVE_CONFIG_KEYS
+                     and key not in _METADATA_KEYS and not key.startswith("_"))
+    if unknown:
+        raise ValueError(
+            f"serve_config has keys the driver cannot launch with: {unknown}. Supported: "
+            f"{sorted(SERVE_CONFIG_KEYS)}. Add support in build_serve_argv rather than "
+            "dropping the key, or prefix it with '_' if it is metadata."
+        )
+
+
+# vllm serve binds every interface when --host is absent. The profiling server has no
+# auth and needs no ingress, and every client here (health poll, bench, /start_profile)
+# talks to 127.0.0.1, so the bind is fixed to loopback and is not a serve_config key.
+SERVE_HOST = "127.0.0.1"
+
+
 def build_serve_argv(sc: dict) -> list:
     """Derive the exact ``vllm serve`` argv from a serve_config dict (see build_serve_config).
 
@@ -303,8 +350,10 @@ def build_serve_argv(sc: dict) -> list:
     lets run_spec.json store only the structured `serve_config`: the argv is reproducible from
     it, and this is the same function launch_server uses, so the launch matches the record.
     """
+    validate_serve_config(sc)
     argv = [
         "vllm", "serve", sc["model"],
+        "--host", SERVE_HOST,
         "--port", str(sc["port"]),
         "--tensor-parallel-size", str(sc["tensor_parallel_size"]),
         "--data-parallel-size", str(sc["data_parallel_size"]),
@@ -314,14 +363,21 @@ def build_serve_argv(sc: dict) -> list:
         "--max-num-batched-tokens", str(sc["max_num_batched_tokens"]),
         "--max-num-seqs", str(sc["max_num_seqs"]),
     ]
+    if sc.get("host"):  # a planner instance binds 127.0.0.1
+        argv += ["--host", str(sc["host"])]
+    if sc.get("enable_expert_parallel"):  # required whenever additional_config sets ep_degree
+        argv.append("--enable-expert-parallel")
     if sc.get("num_gpu_blocks_override"):  # None/0 → omit → vllm auto-sizes
         argv += ["--num-gpu-blocks-override", str(sc["num_gpu_blocks_override"])]
+    if sc.get("gpu_memory_utilization") is not None:  # changes num_gpu_blocks → graph hash
+        argv += ["--gpu-memory-utilization", str(sc["gpu_memory_utilization"])]
     argv += [
         "--additional-config", json.dumps(sc["additional_config"]),
         "--profiler-config", json.dumps(sc["profiler_config"]),
         "--no-enable-log-requests",
     ]
-    for field in ("block_size", "optimization_level"):
+    for field in ("block_size", "optimization_level", "decode_context_parallel_size",
+                  "cp_kv_cache_interleave_size"):
         if field in sc:
             argv += ["--" + field.replace("_", "-"), str(sc[field])]
     # JSON-valued passthroughs. kv_transfer_config is what makes a DECODE-ONLY server
@@ -329,7 +385,7 @@ def build_serve_argv(sc: dict) -> list:
     # prompt's KV as already present and skips prefill entirely. It MUST be emitted from
     # serve_config rather than appended by a caller, otherwise run_spec.json records a
     # configuration the launch did not use and a drift check compares the wrong thing.
-    for field in ("kv_transfer_config", "limit_mm_per_prompt"):
+    for field in ("kv_transfer_config", "limit_mm_per_prompt", "hf_overrides"):
         if sc.get(field):
             argv += ["--" + field.replace("_", "-"), json.dumps(sc[field])]
     for field in ("enable_prefix_caching", "async_scheduling"):

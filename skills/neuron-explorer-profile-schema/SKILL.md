@@ -53,7 +53,7 @@ and contains more information.
 The schema is embedded in the `neuron-explorer` binary. To dump it:
 
 ```bash
-neuron-explorer --show-profile-schema | \
+neuron-explorer view --show-profile-schema | \
     scripts/write_profile_schema_to_separate_yaml_files.py --out ./schema
 ```
 
@@ -259,7 +259,7 @@ curl -s "http://localhost:3002/api/v1/profiles/namespace/global/profile_name/${P
 
 | Script | Purpose |
 |---|---|
-| `scripts/write_profile_schema_to_separate_yaml_files.py` | Split `neuron-explorer --show-profile-schema` output into one YAML file per table. |
+| `scripts/write_profile_schema_to_separate_yaml_files.py` | Split `neuron-explorer view --show-profile-schema` output into one YAML file per table. |
 
 ## Related skills
 

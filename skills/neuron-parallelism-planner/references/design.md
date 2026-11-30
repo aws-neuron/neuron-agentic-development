@@ -101,7 +101,9 @@ separate step:
 
 - **tied embed / lm_head table** — folded into `embed` (counted once when tied, twice when
   untied). lm_head is not a sixth class; it is the same `vocab · hidden` table the embedding
-  owns under tying.
+  owns under tying. The resident unit keeps both tables of an untied model, but a step reads
+  only the lm_head table plus one embedding row per input token (`per_type_totals`,
+  `embed_read_bytes`).
 - **phantom global v_proj (`attention_k_eq_v`)** — on global layers V aliases K, so there is
   no `v_proj`; the `attn_kv` unit for the global attention-type segment omits it. This is a
   unit definition charged to `attn_kv`, the class it belongs to.
@@ -247,7 +249,8 @@ known. The planner collapses it into the per-node-throughput metric
 
 **Worked layout — a 64-core node at DP=8, TP=8, CP=2.** `world = TP = 8` (one replica);
 `DP=8` replicas fill the 64 cores (`DP · TP = 64`). CP=2 is carved *inside* each replica's
-TP=8, splitting it into `CP=2` sequence-shards × `TP/CP = 4` head-shards — it adds no cores.
+TP=8: the 8 ranks form `TP/CP = 4` DCP sets of `CP = 2` consecutive ranks. Each set shares
+one replicated KV head and splits the sequence. CP adds no cores.
 
 ```
 64-core node = 8 DP replicas × (TP=8 replica)
@@ -261,9 +264,8 @@ TP=8, splitting it into `CP=2` sequence-shards × `TP/CP = 4` head-shards — it
   DP6: [ r48 ... ... ... ... ... ... r55]
   DP7: [ r56 ... ... ... ... ... ... r63]
 
-  inside one TP=8 replica (e.g. DP0), CP=2 carves the 8 ranks:
-    CP shard 0 (seq half A):  [ r0 r1 r2 r3 ]   ← TP/CP = 4 head-shards
-    CP shard 1 (seq half B):  [ r4 r5 r6 r7 ]   ← TP/CP = 4 head-shards
+  inside one TP=8 replica (e.g. DP0), CP=2 groups consecutive ranks:
+    DCP sets: [ r0 r1 ] [ r2 r3 ] [ r4 r5 ] [ r6 r7 ]   ← cp_rank = tp_rank % CP
 ```
 
 The 8 DP replicas are **identical and independent** — they scale throughput for free (no
@@ -271,97 +273,14 @@ cross-replica traffic, per-device cost unchanged). So from here we **focus on on
 (one TP=8 / CP=2 block) and design the TP/CP sharding within it; DP just multiplies the
 result across the node.
 
-#### 2.1.1 — Prefill CP (`apply_prefill_dcp`): the 2-D head × CP grid
+#### 2.1.1 — DCP: full-TP weights, CP splits only the KV cache
 
-Within one TP=8 / CP=2 replica, prefill DCP arranges the ranks as a **2-D grid**:
-`TP/CP = 4` head-shards (the `dcp_tp_group`) × `CP = 2` groups (the `cp_kv_group`). The
-head-shard axis shards the attention weights; the CP axis shards the sequence and KV cache.
-
-Worked example with **n_q = 8, n_kv = 2** (so the head-shard axis `TP/CP = 4` holds
-`n_q/(TP/CP) = 2` Q heads per rank, and `TP/CP = 4 > n_kv = 2` → KV replicates on the head
-axis; GQA ratio 4, so Q0–Q3→KV0 and Q4–Q7→KV1):
-
-```
-                    CP axis (sequence / KV-cache split)
-                 ┌─────────────────────┬─────────────────────┐
-                 │   CP group 0        │   CP group 1        │
-                 │   tokens A          │   tokens B          │
-                 │   (r0–r3)           │   (r4–r7)           │
-  ┌──────────────┼─────────────────────┼─────────────────────┤
-  │ head-shard 0 │ r0                  │ r4                  │
-  │              │  Q heads: Q0,Q1     │  Q heads: Q0,Q1     │  ← Q0,Q1 replicated across CP
-  │              │  KV head: KV0       │  KV head: KV0       │
-  │              │  KV$: KV0 · tokA    │  KV$: KV0 · tokB    │
-  ├──────────────┼─────────────────────┼─────────────────────┤
-  │ head-shard 1 │ r1                  │ r5                  │
-  │              │  Q heads: Q2,Q3     │  Q heads: Q2,Q3     │  ← Q2,Q3 replicated across CP
-  │              │  KV head: KV0 (rep) │  KV head: KV0 (rep) │  ← KV0 replicated on head axis
-  │              │  KV$: KV0 · tokA    │  KV$: KV0 · tokB    │
-  ├──────────────┼─────────────────────┼─────────────────────┤
-  │ head-shard 2 │ r2                  │ r6                  │
-  │              │  Q heads: Q4,Q5     │  Q heads: Q4,Q5     │
-  │              │  KV head: KV1       │  KV head: KV1       │
-  │              │  KV$: KV1 · tokA    │  KV$: KV1 · tokB    │
-  ├──────────────┼─────────────────────┼─────────────────────┤
-  │ head-shard 3 │ r3                  │ r7                  │
-  │              │  Q heads: Q6,Q7     │  Q heads: Q6,Q7     │
-  │              │  KV head: KV1 (rep) │  KV head: KV1 (rep) │  ← KV1 replicated on head axis
-  │              │  KV$: KV1 · tokA    │  KV$: KV1 · tokB    │
-  └──────────────┴─────────────────────┴─────────────────────┘
-
-  head-shard axis (dcp_tp_group, size TP/CP)  →  shards Q/O + attention weights
-  CP axis (cp_kv_group, size CP)              →  shards the sequence + KV cache
-```
-
-Reading the grid:
-
-- **Q weights** — tile the head-shard axis (`n_q/(TP/CP)` heads per rank; 2 here),
-  **replicated across the CP axis** (both columns hold the same Q heads). Sharded on head,
-  replicated on CP.
-- **K / V weights** — only `n_kv` distinct heads, so they shard down the head axis to `n_kv`
-  then **replicate on the head axis** (`(TP/CP)/n_kv` copies), and are **also replicated
-  across the CP axis**. Replicated on **both** axes.
-- **KV cache** — the same KV heads sit in both CP columns, but each column stores a
-  **different token slice** (tokens A vs B). The CP axis is what genuinely splits the cache;
-  the head axis only picks *which* KV head a rank holds.
-- **O weights** — not drawn (to keep the grid readable), but O is row-parallel and shards by
-  the **same query heads as Q**: each rank owns the O columns for exactly its Q heads. So O
-  follows Q identically — sharded on the head axis, replicated across CP — and shares Q's
-  divisor throughout.
-
-**Deriving the divisors** (per-device = aggregate / divisor). Let `H = TP/CP` be the
-head-shard-axis size.
-
-- **Q/O weights** — sharded across the `H` head-shards, replicated across `CP`. Distinct
-  copies = `H`.
-  → **`qo_div = TP/CP`**
-- **K/V weights** — sharded to `min(H, n_kv)` on the head axis (replicated `H/min(H,n_kv)`
-  beyond that), replicated across `CP`. Distinct copies = `min(H, n_kv) = min(TP/CP, n_kv)`.
-  → **`kv_weight_div = min(TP/CP, n_kv)`**
-- **KV cache** — head divisor `min(TP/CP, n_kv)` (same as KV weights — cache holds one entry
-  per distinct KV head a rank owns) × sequence divisor `CP` (the token split).
-  → **`kv_cache_div = min(TP/CP, n_kv) · CP`**
-
-**Why KV weight and KV cache divide differently — the CP factor.** Take KV head KV0 in the
-example. From the grid it lives on **4 ranks**: r0, r1 (head-axis replication — only `n_kv=2`
-distinct KV heads across `H=4` head-shards, so 2 ranks share each) and r4, r5 (CP-axis
-replication — each CP group holds the full KV-head set). That is the weight replication
-factor `CP · H/min(H,n_kv) = TP/min(TP/CP,n_kv) = 4` — 4 identical *weight* copies.
-
-But those 4 ranks do **not** hold the same *cache*: r0,r1 store token-slice A while r4,r5
-store token-slice B — the CP axis splits tokens. So along the CP axis the KV weight is pure
-replication, but the KV cache on those ranks is different. Hence the CP factor is absent from
-the weight divisor (`kv_weight_div = min(TP/CP, n_kv)`) but present in the cache divisor
-(`kv_cache_div = min(TP/CP, n_kv) · CP`): same ranks, same KV head — replicated weight, split
-cache. CP "wastes" KV weight memory to buy KV-cache sharding.
-
-#### 2.1.2 — Decode CP: full-TP weights, CP splits only the cache
-
-Decode CP is structurally different from prefill DCP: **CP does not re-shard the weights** —
-attention shards by *full TP*, and CP only splits the KV cache along the sequence. DCP pairs
+DCP (decode context parallelism, vLLM Neuron `--decode-context-parallel-size`) **does not
+re-shard the weights**: attention shards by *full TP*, and CP only splits the KV cache along
+the sequence. DCP pairs
 consecutive ranks into `TP/CP` replica sets of `CP` ranks each (`cp_rank = tp_rank % CP`);
 ranks in a set hold the **same (replicated) KV head** and **own different token slices**.
-Decode requires `TP > n_kv` and `CP ≤ TP // n_kv`.
+vLLM Neuron requires `TP ≥ CP · n_kv`, `(n_q / n_kv) % CP == 0` and `TP % CP == 0`.
 
 Worked example with **n_q = 8, n_kv = 2**, TP=8, CP=2 (full-TP query sharding → one Q head
 per rank; GQA ratio 4, so Q0–Q3→KV0, Q4–Q7→KV1):
@@ -402,11 +321,10 @@ gathered heads against its local KV slice, combined by LSE — but the *stored/p
 weight is still one Q head per rank. The gather is runtime traffic, not a change to the
 weight shard.)
 
-Reading the grid — the contrast with prefill DCP:
+Reading the grid:
 
 - **Q / O weights** — sharded across **full TP** into distinct heads; **not replicated
-  across CP** (r0 and r1 hold *different* Q heads Q0, Q1). Prefill replicated Q0 across the
-  CP column; decode does not.
+  across CP** (r0 and r1 hold *different* Q heads Q0, Q1).
 - **K / V weights** — sharded to `min(TP, n_kv)` on the full-TP head axis, then replicated
   `TP/n_kv` ways (KV0 on r0–r3, KV1 on r4–r7). CP does **not** enter the weight shard.
 - **KV cache** — within each replica set the CP axis splits tokens (even/odd), so the cache
@@ -419,22 +337,28 @@ Reading the grid — the contrast with prefill DCP:
 - **K/V weights** — sharded to `min(TP, n_kv)`, replicated beyond; CP does not touch them.
   → **`kv_weight_div = min(TP, n_kv)`**
 - **KV cache** — head divisor `min(TP, n_kv)` × sequence divisor `CP` (bounded `CP ≤ TP//n_kv`,
-  which the decode constraint guarantees).
+  which the DCP constraint guarantees).
   → **`kv_cache_div = min(TP, n_kv) · CP`**
 
-**Prefill vs decode — the one structural difference.** The KV-cache divisor is the *same
-shape* in both (`min(head-axis, n_kv) · CP`); what differs is **whether CP carves the weight
-head axis**:
+#### 2.1.2 — DCP in the prefill pass
 
-| divisor         | prefill DCP (`apply_prefill_dcp`) | decode CP           |
-|-----------------|-----------------------------------|---------------------|
-| `qo_div`        | `TP/CP`                           | `TP`                |
-| `kv_weight_div` | `min(TP/CP, n_kv)`                | `min(TP, n_kv)`     |
-| `kv_cache_div`  | `min(TP/CP, n_kv) · CP`           | `min(TP, n_kv) · CP`|
+A server launched with DCP > 1 runs its prefill pass in the same layout (the planner's
+`prefill_dcp` regime, used for every prefill cell at CP > 1):
 
-Prefill DCP re-shards the attention weights onto the `TP/CP` head axis (replicated CP×);
-decode keeps weights on full TP and spends CP purely on cache sharding. Dense MLP / embed /
-lm_head shard by full TP in both regimes (CP never touches them).
+- Q/K/V are projected for **all S tokens at full TP**.
+- Each rank writes only its interleaved token shard of the new KV to its cache.
+- `segmented_attention_cp` AllGathers Q by head across the DCP set, attends against the local
+  KV shard with an LSE merge, and ReduceScatters the output back by head.
+
+So the divisors are the DCP ones above (`qo_div = TP`, `kv_weight_div = min(TP, n_kv)`,
+`kv_cache_div = min(TP, n_kv) · CP`). FLOPs and activation rows are those of standard
+prefill: each rank attends `(heads/TP) · CP` gathered query heads over `S / CP` local keys,
+which equals `(heads/TP) · S` pairs per row. The DCP collectives carry `S` query rows at
+full-TP width.
+
+Prefill DCP therefore shards the prompt's KV memory, not its compute, and pays the Q/LSE
+gathers and the output ReduceScatter. Dense MLP / embed / lm_head shard by full TP in every
+regime (CP never touches them).
 
 ### 2.2 — EP: DP folds into world, experts shard across it
 
@@ -466,8 +390,8 @@ The routed experts split that `world = 8` as a **2-D grid `ep_degree × ep_tp = 
 Two operating points:
 
 ```
-default full EP:  ep_degree = world = 8,  ep_tp = 1
-  → each rank holds num_experts/8 whole experts at FULL intermediate
+default: the largest ep_degree dividing both num_experts and world (32 experts on 64 ranks → EP32, ep_tp 2);
+  full EP, ep_degree = world = 8 and ep_tp = 1, when world divides num_experts: whole experts at FULL intermediate
 
 override e.g. ep_degree = 4, ep_tp = 2   (grid 4 × 2 = 8)
   ┌──────────────┬──────────────────┬──────────────────┐
@@ -485,9 +409,10 @@ Either way the routed-expert divisor is the product `ep_degree · ep_tp = world`
 **not** routed to a core subset: every rank holds all tokens, runs its local experts, and a
 single all-reduce combines the partial sums (unrouted tokens contribute zero). That reduction
 spans the whole expert grid, since it has to cross both `ep_degree` and `ep_tp` — which is
-**full TP** in the common `DP=1` case, where `world = TP`. `comm_ep_ms` therefore charges only
-the *increment* over the TP-span FFN all-reduce that `comm_tp_ms` already counts, and charges
-it on the MoE layers alone; at `DP=1` that increment is zero.
+**full TP** in the common `DP=1` case, where `world = TP`. The planner prices that reduction and
+every other dispatch collective as records of the MoE FFN component (`expert_dispatch_records`,
+net of the TP AllReduces they replace; the MoE section below); `comm_total_ms` carries the TP, CP
+and PP terms.
 
 **Divisors.** Per-device = aggregate / divisor. `world = TP·DP`; `ep_tp = world / ep_degree`.
 The only EP-sharded class is `routed_experts` -- note `router` is NOT, it is replicated on
@@ -499,14 +424,13 @@ pure replication (per-device divisor stays TP-based, not TP·DP).
 | `routed_experts` | **`world = TP·DP = ep_degree·ep_tp`**| the one EP-sharded class; DP widens it |
 | `router`         | **`1`** (replicated)                 | every rank needs the routing decision, so the gate is never sharded -- its per-device share GROWS with TP (~1.5% of routed-FFN weight at TP=32 on A4B) and is linear in num_experts |
 | `dense_mlp`      | `TP`                                 | full TP (framework-prescribed); replicated across DP and across `ep_degree` |
-| `attn_qo`        | `TP` (dec) / `TP/CP` (prefill-DCP)   | EP-independent; replicated across DP; CP as in 2.1 |
-| `attn_kv` weight | `min(TP, n_kv)` / `min(TP/CP, n_kv)` | EP-independent; replicated across DP |
-| `kv_cache`       | `min(TP, n_kv)·CP` / `min(TP/CP, n_kv)·CP` | EP-independent; replicated across DP |
+| `attn_qo`        | `TP`                                 | EP-independent; replicated across DP; CP as in 2.1 |
+| `attn_kv` weight | `min(TP, n_kv)`                      | EP-independent; replicated across DP |
+| `kv_cache`       | `min(TP, n_kv)·CP` (`·1` in standard prefill) | EP-independent; replicated across DP |
 | `embed` / `lm_head` | `TP`                              | EP-independent; replicated across DP |
 
 **Coexistence with CP.** EP and CP are orthogonal — different classes, different axes. CP
-shards the attention sequence / KV cache (and, in prefill-DCP, the attention weight head
-axis) and is **carved from TP** (adds no cores). EP shards the routed experts across
+shards the KV cache by token and is **carved from TP** (adds no cores). EP shards the routed experts across
 `world = TP·DP`. Because CP adds no cores, it does not change `world`, so the expert grid
 `ep_degree · ep_tp = world` is identical whether CP=1 or CP>1. The two compose without
 interaction; they only both matter at once on a long-context MoE model.
@@ -525,22 +449,20 @@ stage + pipelining throughput/latency.
 
 FLOPs reuse the **same divisor per `class_key`** as the weights, by construction: §1.3
 showed each projection FLOP term is `2 × (its weight class's params)` — same shape, same
-shard — so it divides by the same divisor. DCP adds a query-row factor to attention work.
+shard — so it divides by the same divisor. No regime adds a factor: DCP splits the KV cache,
+not the attention work (§2.1.2).
 
 | FLOP term          | class_key        | divisor (= weight divisor) | extra factor |
 |--------------------|------------------|----------------------------|--------------|
-| Q/O projection     | `attn_qo`        | `TP` / `TP/CP` (prefill-DCP)| × `cp_g` (prefill) |
-| attention scores   | `attn_qo` (borrowed) | `TP` / `TP/CP`         | × `cp_g` (prefill) |
-| K/V projection     | `attn_kv`        | `min(TP, n_kv)` / `min(TP/CP, n_kv)` | × `cp_g` (prefill) |
+| Q/O projection     | `attn_qo`        | `TP`                       | none |
+| attention scores   | `attn_qo` (borrowed) | `TP`                   | none |
+| K/V projection     | `attn_kv`        | `min(TP, n_kv)`            | none |
 | dense MLP          | `dense_mlp`      | `TP`                       | full gathered rows |
-| routed experts     | `routed_experts` | `world = TP·DP`            | full gathered rows |
+| routed experts     | `routed_experts` | `world = TP·DP`            | balanced routed FLOPs (tokens × top_k × expert FLOPs / world) × `flop_charge` (1 under uniform routing, every partition the mean; the expected busiest partition's pairs / mean under the run-spec's `expert_traffic` histogram) |
 | MoE router         | `router`         | `1` (replicated)           | full gathered rows |
 
 Evaluation factors on top of the reused weight divisor:
 
-- **Attention query split `cp_g`.** Prefill-DCP attention evaluates the rank's CP query
-  slice, while its attention weights shard over `TP/CP`. Standard prefill and capped
-  attention groups use `cp_g = 1`.
 - **FFN rows.** The sequence-parallel bridge all-gathers `S/TP → S` before dense MLP,
   routed-expert and router work. Those classes therefore use their weight divisors without
   an additional CP factor.
@@ -548,15 +470,10 @@ Evaluation factors on top of the reused weight divisor:
   *aggregation* property (§1.3), already baked into the segment's `unit_per_token` before any
   divisor — it is not a sharding factor.
 
-Consistency check on the score term: in prefill-DCP the scores divide by
-`qo_div · cp_g = (TP/CP)·CP = TP` — i.e. full-TP shares the score work, which is correct
-(scores are per-query-head, and the query heads span full TP once CP tokens are recombined).
-In decode, `qo_div · cp_g = TP · 1 = TP`. So the score term lands on `TP` in both regimes,
-via different routes.
-
-The FLOP layer reuses each class's weight divisor and applies `cp_g` only to attention
-classes. This keeps attention on its DCP query slice and FFN/router work on the full sequence
-materialized by the SP gather.
+Consistency check on the score term: with DCP each rank attends `(heads/TP)·CP` gathered
+query heads over `S/CP` local keys, which is the `(heads/TP)·S` pairs of the full-TP share, so
+the score term divides by `TP` in every regime. The FLOP layer reuses each class's weight
+divisor unchanged; FFN/router work runs on the full sequence materialized by the SP gather.
 
 ---
 
@@ -629,6 +546,15 @@ triples but one FFN triple, with no cross-product.
 
 **Step 3 — attach component activation HBM on the ordered component DAG.** Under the default
 component-boundary policy, one ideal fused kernel may replace each attention or FFN body.
+
+The ordered-layout stitch also exposes two component-output collective
+contracts. `vllm_neuron_layout_preserving` follows the currently observed
+framework trajectory, including hierarchical ReduceScatter + AllReduce for a
+narrowing MLP-DP output. `ideal_single_all_reduce` assumes a framework-emitted
+slotted super-group AllReduce when widening and a super-group AllReduce plus a
+rank-local slice when narrowing. Both contracts produce the next component's
+required logical layout; the latter is an optimization ceiling rather than a
+claim about compiler fusion.
 Operator interfaces inside that body may remain fused or resident. The gathered body input
 is read once and the pre-collective body output is written once:
 
@@ -746,6 +672,29 @@ Consequences worth stating:
 _Latency vs throughput (batch, PP pipelining) and the DP per-node normalization build on
 `step_time` next._
 
+### 3.3 — Layout-aware component-route composition
+
+Component-DP body cost is local to a semantic component variant, but its output
+communication is not: it depends on the gathered-batch width required by the next
+component. The component-aware selector therefore separates:
+
+```text
+route cost = component body floor + intrinsic collectives
+boundary cost = T(previous output layout, next input layout)
+```
+
+`T` is deterministic for the current vLLM Neuron contract. Increasing the gathered-DP
+width uses an AllGather, equal widths reuse the existing layout, and narrowing is a local
+slice after a completed reduction. The observed dense-MLP narrowing route is represented as
+ReduceScatter over the DP-width ratio followed by AllReduce over the target TP width.
+
+The selector walks the expanded layer order with dynamic programming. A state retains the
+shared framework settings, the pending producer-output layout, and route layouts for
+semantic variants that occur again. Paths with the same state have identical possible
+future costs, so only the lowest-latency path is kept (tie: lower resident HBM, then stable
+route identity). The selected terminal path is recomposed through `cell`; its accumulated
+body-plus-route cost must exactly match the full cell before it can be emitted.
+
 ---
 
 ## Section 4 — Sweeping and selection
@@ -805,6 +754,128 @@ and flag `sla_met = False`, rather than returning nothing.
 The plan exposes the **full decode landscape** (every fitting config at max batch) so the
 gated-and-ranked pick is visible against everything it was chosen from, not hiding the rest.
 
+
+### 4.3 — DI prefill-server search space
+
+What vLLM Neuron supports on a prefill server (`kv_role: kv_producer`; private-vllm-neuron
+neuron-staging `55744d99`), and how the planner treats each axis:
+
+- **DP > 1:** supported as independent replicas.
+- **EP inside one engine** (DP 1): supported.
+- **EP across the DP engines (wide EP):** blocked by the planner. vLLM Neuron has no
+  producer-specific check, but the path does not work for a prefill server:
+  - the V2 runner refuses MoE with DP > 1 unless the experimental
+    `VLLM_NEURON_ALLOW_V2_WIDE_EP` is set;
+  - the V1 runner's cross-DP sync makes an idle DP rank run a decode-shaped dummy batch,
+    and a pure `kv_producer` compiles no decode graph;
+  - no CI topology runs it: the DI tests run prefill without EP.
+
+  The planner prices these meshes and marks them with a launch blocker,
+  `serving_role: kv_producer`. Run-spec `"allow_prefill_wide_ep": true` lifts the blocker
+  for what-if planning.
+- **Component DP:** not offered; the platform rejects it on a producer.
+- **Rank-adding CP** (upstream `prefill_context_parallel_size`): not implemented in vLLM
+  Neuron, so it is never offered.
+- **DCP** (`decode_context_parallel_size`): a DCP > 1 server runs its prefill pass in the
+  DCP layout, which **shards the prompt's KV memory, not its compute**, and adds the Q/LSE
+  AllGathers and an output ReduceScatter (§2.1.2).
+
+## The MoE component
+
+**Expert grid.** The routed experts shard over the world as a grid `ep_degree × ep_tp = TP·DP`:
+`ep_degree` divides `num_experts` (whole experts per partition) and `ep_tp` divides the expert
+intermediate (slices within a partition), and each rank keeps at least `MIN_EXPERT_SLICE_COLUMNS` (512) expert
+columns, four 128-wide tensor-engine tiles (thinner slices waste PE utilization): `ep_tp` <= 4 for GPT-OSS's 2,880
+columns, <= 8 for Muse Spark's 4,096. Every valid degree is swept unless the run-spec's
+`ep_degree_choices` restricts it (an entry of 1 adds the EP-off mesh); each DP engine still owns
+its own requests (`system_batch / DP`), so a cell's `bs` is one engine's batch. On the trn2 torus
+an 8 × 8 grid on 64 ranks takes vLLM Neuron's hand-written mesh (`neuron_parallel_state._build_2d_mesh`,
+`shard.TRN2_8X8_MESH`): a partition holds two chips' ranks and an EP column one rank on each of 8
+chips at a varying stride. That column's variable all-to-all is not offered: a variable all-to-all needs a measured
+record for its group (below), and GPT-OSS cannot use EP8 under the 512-column rule anyway (2,880 / 8 = 360 columns
+per rank); trn3 keeps the canonical ranks.
+
+**Load.** Every expert rank is priced at its routed (token, expert) pairs on every dispatch realization and
+under both `expert_dispatch_policy` values. The rows an expert pool serves are its pool batch: the engine's
+rows (`recommended_max_num_seqs`) times the dispatch's DP under a cross-DP form, the engine's own rows with
+the expert grid inside one engine or EP off. A partition's pairs are pool batch × top_k / `ep_degree` under
+uniform routing, or the busiest partition's share under a histogram or a stated case; its FLOPs are those pairs
+× 2 × the expert parameters / `ep_tp`, i.e. the balanced work (tokens × top_k × expert FLOPs / world) times
+`flop_charge`; its bytes are the local experts' weights once per step times the active-expert fraction. A
+kernel that computes more pairs than it is routed (today's all-expert decode kernel) is not priced.
+Under uniform routing every partition carries the mean (the balanced case: `tokens × top_k / ep_degree`
+routed pairs, `flop_charge` 1), so the expert degrees of a mesh tie exactly under the gather forms and the exact-tie
+rule picks the larger degree, whole experts (`cost.expert_load`); under a measured histogram the step waits
+for the expected busiest partition, the expectation over the routing draw of the most-loaded partition's pairs
+(`cost.traffic_expert_load`); it exceeds the mean partition by a sampling term, the gap that grows with the partition
+count and shrinks with the token count. The expert
+weight read is the partition's expected active local experts, each expert active with probability
+`1 - (1 - top_k / E)^tokens` (`cost.active_fraction`) and read once. Tokens are the rows the dispatch delivers (the DP-gathered
+rows under cross-DP EP); prefill charges the balanced work under uniform routing and, under a measured
+histogram, the busiest partition like decode (static skew does not fade with the token count).
+`expert_weight_dtype_bytes` (0.5 for
+MXFP4 experts) prices the routed experts' resident and read bytes; the router and every other class
+keep `weight_dtype_bytes`. The FFN body's activation floor reads and writes the dispatch's rows; a
+parallel dense MLP (Gemma 4 A4B) runs on the engine's own rows, a slice of the gathered rows under
+the gather forms and a second tensor next to the received rows under all-to-all. Under
+`activation_io_policy: per_operator` the expert and router operators take the dispatch record's
+rows and busiest-partition charge. Not modelled: correlated routing and redundant experts; of the kernel's tile
+effects only the 512-column slice floor (four 128-wide tensor-engine tiles) is priced, finer ones are not. Today's vLLM Neuron EP decode kernel runs all-expert (`model_mxfp4.py:1481`: `use_all_experts =
+... or self.ep_degree > 1`): every rank reads all of its local expert bytes and computes `T × E_L` pairs
+whatever the routing. The planner prices the selective entitlement, so a profile shows that gap (about
+1 ms per step at EP64 on GPT-OSS 120B, two experts per rank).
+
+**Routing traffic.** Uniform routing (`q_e = k / E`, the uniform formulas of the Load paragraph) is the best case:
+measured routing is skewed, a few hot experts in every layer drawing several times their share. The
+run-spec's `expert_traffic` histogram gives per-expert selection probabilities `q_e` (sum `k`) per
+layer, one row per MoE layer or one flat row for every layer; experts sit on partitions in
+contiguous blocks of `E / P` as vLLM Neuron places them. Each token picks expert `e` with probability
+`q_e`, so a partition's routed pairs over `T` tokens are a sum of independent Bernoulli(`q_e`) draws
+(`T` per expert it holds) and each of its experts is active with probability `1 − (1 − q_e)^T`; every
+layer pays the expected busiest partition (`E[max_r]` over independent partitions, a sampling term the
+uniform forms do not carry, so the charge sits above the uniform mean at every batch; a flat histogram is
+uniform routing and takes the uniform formulas). Without a histogram the run-spec can state the case instead:
+`"balanced"` (the default), `"worst"` (every layer's busiest partition at the cap `T × min(k, E_L)`, every
+local expert read) or `{"skew": x}` (the busiest partition carries `x` times the even share). Every expert load reports `skew_factor`, the charged partition's pairs over the even share (1 when
+balanced, the histogram's derived factor per expert degree, `x`, or cap / mean), `expected_idle_partitions` (the
+expected number of partitions no token routes to in a layer: `P (1 - k/E)^(E_L T)` under uniform routing, the
+product of each partition's experts' idle probabilities under a histogram, averaged over the layers) and
+`partition_duty` (the mean partition's pairs over the charged partition's, 1 / `skew_factor`): the pool's
+sparseness, reporting terms that change no price. `result.json` carries the record on every expert-parallel
+candidate's operating point (`expert_load`) and the routing assumption at the top level (`expert_routing`);
+`expert_dispatch_policy` does not change the load. Measured
+traffic therefore changes the busiest rank's weight reads and FLOPs under every dispatch realization (every way of
+running a route, next paragraph) and
+the rows the busiest rank receives, hence the per-destination bytes, under the all-to-all
+realizations (the fixed-size form's padded buffers do not move). Uniform traffic reproduces the
+uniform formulas exactly.
+
+**Dispatch realizations.** Each expert route has realizations, concrete sequences of collectives and local expert
+work that run the route on a mesh, written as collective step lists (`planner/expert_dispatch.py`), every collective
+priced on its group. Every legal realization is
+priced and the cheapest net of the TP AllReduces it replaces is kept, on the MoE layers only;
+`expert_dispatch_policy: vllm_neuron` first removes what vLLM Neuron does not run (today the
+variable all-to-all on a single trn2 node). Under every policy a variable all-to-all is offered only on a group with a
+measured `all_to_all_v` record for its exact shape (platform, LNC, group size, stride): the runtime's
+support is irregular (`nccom-test`; trn2: research/topology/a2a_probe_2026-11-02, where on LNC2 64-, 32- and
+contiguous 16-rank groups abort at NEFF load while one-rank-per-chip 16, two-chip 8 and on-chip 4 run; trn3:
+research/topology/trn3_collectives_probe_2026-11-02, where on LNC1 16 ranks one per chip aborted), so without runtime data it is taken not to run; the fixed-size form
+is unaffected. A group at a refused stride is priced with vLLM Neuron's warning (the placement rule in
+the Implementation part).
+
+| route | realization | per MoE layer | launch gate |
+|---|---|---|---|
+| `replicated` (EP off) | `replicated` | experts on every engine, intermediate on the TP group (`TP × mlp_dp` under MLP DP); the FFN's TP AllReduce | none |
+| `gather` | `gather_dispatch` | AllGather[DP column], local experts on the gathered rows, AllReduce[world] in place of the FFN's TP AllReduce, slice back; DP 1: the TP AllReduce only (`tp_only`) | DP > 1: disaggregated decode; MLP DP 1 |
+| `gather` | `sequence_parallel_gather_dispatch` | ReduceScatter[TP] at the attention exit, AllGather[world], ReduceScatter[world], AllGather[TP], in place of both TP AllReduces; decode with DP > 1 and attention DP = MLP DP | as `gather_dispatch` |
+| `all_to_all` | `all_to_all_dispatch` | ReduceScatter[TP], AllToAllV of `(B_local / TP) × top_k` rows over the EP column (received at the busiest partition) and back, AllGather into the next consumer's rows; `ep_tp > 1`: the partition AllGathers and ReduceScatters its rows; DP 1: the EP column is the TP group | DP > 1: disaggregated decode |
+| `all_to_all` | `fixed_all_to_all_dispatch` | the same with fixed-size AllToAll buffers of `(B_local / TP) × min(top_k, E_L)` rows per destination; the experts still compute the routed rows | as `all_to_all_dispatch` |
+
+The sequence-parallel forms pad rows TP does not divide to `ceil(rows / TP)` per rank. A realization
+whose launch gate fails (cross-DP EP under colocated serving) is priced, marked and never selected
+while a launchable row exists. When performance ties exactly, expert parallelism on wins, then
+fewer cores, lower peak HBM and the larger degree.
+
 ---
 
 # Implementation
@@ -825,6 +896,59 @@ planner/plan.py       §4 sweep+select  build_grid, max_feasible_bs, select_buck
 planner/build.py      wiring           build_bundle(run-spec) -> (Arch, HW, segments, meta, serving); cell(...)
 planner/test_planner.py                regression + unit tests
 ```
+
+## Placement, span classes and the single pricing entry
+
+A collective's cost depends on bytes, group size, algorithm and on which links the group spans.
+Ranks are assigned chip by chip (rank `i` is the `i`-th visible logical core, `neuroncores_per_chip
+/ lnc` of them per chip; TP groups are consecutive; DP and component-DP columns take one rank per
+engine at stride TP), so every group has a placement:
+
+| placement | typical groups |
+|---|---|
+| `on_chip` | a TP group that fits one chip |
+| `contiguous` | TP groups over several chips, every rank of each spanned chip participating |
+| `one_rank_per_chip` | DP columns at stride TP, attention-DP columns |
+| `cross_chip` | any other multi-chip shape |
+| inter-node | DP replicas across instances: named, not priced; the sweep stays inside one node |
+
+One placement model (`planner/shard.py`: `Mesh`, `Group`, `span_class`, `ranks_routable`) maps
+every group a cell uses to its rank set; feasibility and pricing read the same model.
+
+**Feasibility mirrors vLLM Neuron's parallel state, plus the MLP-DP column.** `runtime_constraints` holds the
+cross-chip rank strides the trn2 runtime refuses per LNC (`neuron_parallel_state._REFUSED_STRIDES_BY_LNC`:
+LNC2 {2, 8, 32}, LNC1 {2, 4, 16, 64}; a group inside one chip, of one rank, or at a varying stride
+always passes). vLLM raises only for its swept groups (attention DP, encoder DP) and logs a warning
+for every other group. The planner refuses an attention-DP degree whose column (stride TP) is refused,
+and by default also an MLP-DP degree whose column is refused (`excluded_component_dp_degrees`, the
+comparison's `feasibility` block): vLLM launches it with a warning, but on trn2 LNC2 every MLP-DP group
+built at stride 8 or 32 aborted at the first decode warmup. Run-spec `allow_refused_stride_mlp_dp: true`
+restores pricing it with the warning. Every other group at a refused stride (the DP gather of an expert
+dispatch, EP columns, DCP groups) is priced with the same warning (`runtime_warning` on the record). No
+mesh is excluded for its rank groups. Hardware evidence (trn2 LNC2, an `nccom-test` probe of the refused shapes): every cross-chip group at
+a refused stride aborted at first execution, at sizes 2, 4 and 8 and for AllGather, ReduceScatter and
+AllReduce, so a warned pick is a real launch risk; the summary therefore also names the best
+warning-free alternative. The one shape rule enforced beyond vLLM's own is the variable all-to-all's
+group limit (the MoE component above): vLLM Neuron has no variable all-to-all path on a single trn2
+node, and a measured abort is not a potential answer. Without the chip geometry (`neuroncores_per_chip`, `lnc`) the constraints
+apply to nothing and every group is routable (the loader warns).
+
+One pricing entry, `entitlement_formulas.price_collective`, prices every collective on its group:
+
+1. a collective with no bytes is not issued and costs nothing;
+2. a swept group at a refused stride raises `RefusedCollectiveGroup` and is never priced; any other
+   group at a refused stride is priced and carries the warning;
+3. the collectives-file record ([collectives-data.md](collectives-data.md)) for this operation, group
+   size and stride, log-log between measured sizes;
+4. the analytical ring model for a message outside the record's sizes or a group with no record.
+
+A strided group never borrows a contiguous group's record. A hand-measured record marks the price
+`provisional`. A logical AllToAll is priced as the physical collective that implements it (vLLM
+Neuron's AllGather plus local slice on trn2, the native AllToAll elsewhere); a variable AllToAll
+is offered only on a group with a measured `all_to_all_v` record (record-only admission) and prices from it; any other
+AllToAllV caller prices in three steps, the fixed-size AllToAll record of its group, else the fixed-size record of its
+group size (the contiguous group's), else the analytical model, and the record names the step. Every priced
+record carries the process group, stride, concurrent groups, placement and cost model.
 
 ## The segment as the spine
 
@@ -863,9 +987,9 @@ def flop_divisor(cls, cfg, regime, cap=None, n_kv=0, is_mla=False) -> int
 ```
 
 `ShardConfig = (TP, CP, DP, ep_enabled, ep_degree)` (PP is out of scope, §2). These encode, in
-one place: attention `TP` vs prefill-DCP `TP/CP`; the `min(head_tp, n_kv)` KV ceiling; `cp_g`
+one place: attention on full `TP`; the `min(head_tp, n_kv)` KV ceiling; `cp_g` on the KV cache
 (capped types → 1); `dense_mlp = TP`; `routed_experts = world`; `router = 1`; `embed = TP`. FLOP divisors
-reuse the weight divisor per class and multiply in `cp_g` for prefill (§2.3).
+reuse the weight divisor per class (§2.3).
 
 ## Cost: the §3 pipeline in two functions
 
@@ -897,9 +1021,27 @@ topology-aware collective model (TP all-reduce / CP ring / EP expert-grid all-re
 - **Sweep** — enumerates the `(TP, CP, DP[, ep_degree])` grid and picks batch;
   `max_feasible_bs` reads the weight+KV triple to solve the HBM ceiling. No cost logic lives
   here — it calls `cell` / `step_time`.
-- **Selection** — `plan(bundle, serving, prefill_itps_floor)` produces the §4 targets: one
-  two-gate-selected colocated config per bucket (with its decode row), plus the full decode
-  landscape. `serving` accepts only `"colocated"`; anything else raises.
+- **Selection** — the public `python -m planner` entry point reads `serving` from the
+  run-spec. `"colocated"` calls the global sweep. `"disaggregated"` calls the
+  component-aware route sweep and stitcher in `component_plan.py` for the decode server,
+  and `prefill_plan.py` for the prefill server (`kv_producer`; TP × DCP × DP at one prompt
+  per engine, TTFT-gated, ranked by node input throughput). `result.py` converts
+  either search into one contract containing the complete runnable Pareto set per context.
+  It selects the highest-throughput candidate only when that point satisfies every SLA
+  constraint; otherwise selection is left null for the orchestrator. The public DI search
+  pins selective per-attention DCP off because current vLLM-Neuron exposes one graph-wide
+  DCP setting. The cost engine emits a canonical collective inventory, and `result.py`
+  reshapes that inventory with the existing component costs into the profiling view for
+  every Pareto point.
+
+The compact result defines each launch and semantic component-route configuration once in a
+top-level registry. Context candidates reference that registry and repeated layers are
+collapsed by semantic variant and multiplicity. A selected candidate receives a descending
+fixed-configuration batch ladder; the ladder never changes TP/DP/EP/DCP or component routes
+between rungs. Its rungs are the selected per-replica batch and every power of two below it,
+which are the decode buckets a server launched with that `max_num_seqs` compiles, so each rung is
+priced at exactly the graph width it runs. The serialized contract contains the runnable Pareto candidates and their
+execution plans; the exhaustive search remains internal to the planner run.
 
 ## How the orthogonal concerns plug in
 

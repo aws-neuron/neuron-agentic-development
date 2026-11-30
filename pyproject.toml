@@ -5,11 +5,13 @@ backend-path = ["."]
 
 [project]
 name = "neuron-agentic-development"
-version = "1.4"
+version = "1.5"
 description = "AI agents and skills for developing on AWS Neuron (Trainium/Inferentia) hardware"
 requires-python = ">=3.9"
 license = {file = "LICENSE.txt"}
 readme = "README.md"
+# No install dependencies. A skill that needs its own environment provisions it from its own
+# scripts/ (see "Skills with their own dependencies" in CONTRIBUTING.internal.md).
 
 
 [project.scripts]
@@ -28,5 +30,5 @@ build-base = ".pip-build"
 neuron_agentic_development = ["artifacts/**/*"]
 
 [tool.pytest.ini_options]
-testpaths = ["test", "internal/test/codebase_refactoring", "tools/tests", "tests/framework-optimization", "tests/parallelism-planner", "tests/hardware-entitlement"]
+testpaths = ["test", "internal/test/codebase_refactoring", "tools/tests", "skills/neuron-nki-mxfp8-matmul-config-tuning/scripts/tests", "tests/framework-optimization", "tests/parallelism-planner", "tests/hardware-entitlement", "tests/platform-ticket-workflow", "tests/nki-axon-synthesis", "tests/autoport-vllm-spec"]
 pythonpath = ["src"]

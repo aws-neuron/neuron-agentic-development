@@ -1,7 +1,7 @@
 # nki.collectives — Collective Communication
 
 > **Module**: nki.collectives
-> **Functions**: 17
+> **Functions**: 18
 
 ## Overview
 
@@ -167,8 +167,8 @@ rows 2/3.
 Current limitations:
 
 - `has_rdispls=True` is not supported.
-- Only LNC=2 is supported.
-- Each rank-list must have exactly 4 ranks (intra-chip).
+- Intra-chip rank-lists must contain 8 ranks under LNC=1 or 4 ranks
+  under LNC=2.
 
 - **priority** — DMA QoS priority level 0-3 where lower is higher
     priority (NeuronCore-v4+ only).
@@ -201,16 +201,10 @@ Each prepare must be followed by exactly one `all_gather_v_trigger`,
 with no other prepare in between. Prepares share a single slot, so an
 intervening prepare of any kind is rejected.
 
-All arguments match `all_gather_v`; see it for their meaning,
-including the LNC=2 and replica-group restrictions.
+All arguments match `all_gather_v`; see it for their meaning and
+current restrictions.
 
-**Current restrictions:**
-
-NeuronSwitch-based instances (the Trn3 Ultraserver)
-do not currently support the prepare/trigger split. Use plain
-`all_gather_v` on those instance types.
-
-**Returns:** The `~nki.isa.NkiInstruction` to pass to the paired
+**Returns:** The `NkiInstruction` to pass to the paired
     `all_gather_v_trigger`.
 
 ---
@@ -335,21 +329,12 @@ metadata tensor, making per-rank payload sizes dynamic.
 
 **Current restrictions:**
 
-On instances with a NeuronSwitch fabric (see Trn3 architecture),
-`all_to_all_v` requires LNC=2 and more than one participating
-device. Multiple ranks per device are supported, but for every
-replica-group rank-list, every device participating in that
-rank-list must have all of its ranks (4 under LNC=2) included in
-the same rank-list — each rank-list is a set of sequential ranks
-in the world (e.g. `[[1, 2, 3, 4], [5, 6, 7, 8]]`). To exclude a
-rank, keep it in the replica group and set its `send_count` to 0.
-
-On other instances, `has_rdispls=True` is currently only
-supported on inter-node replica groups: each rank-list contains
-same-indexed ranks from different nodes (a node refers to a
-different Trn EC2 instance). For example, on a trn2.48xlarge (64
-LNCs per node with LNC degree of 2, see `Logical NeuronCore
-configuration
+On instances without a NeuronSwitch fabric (see
+Trn3 architecture), such as Trn2,
+`has_rdispls=True` requires an inter-node replica group: each rank-list
+contains same-indexed ranks from different nodes (a node is one Trn EC2
+instance). For example, on a trn2.48xlarge (64 LNCs per node with LNC
+degree of 2, see `Logical NeuronCore configuration
 <https://awsdocs-neuron.readthedocs-hosted.com/en/latest/about-neuron/arch/neuron-features/logical-neuroncore-config.html>`_;
 ranks `0-63` on node 0, `64-127` on node 1), an inter-node
 replica group of 16 ranks per node at stride 4 pairs each rank
@@ -437,17 +422,11 @@ Each prepare must be followed by exactly one `all_to_all_v_trigger`,
 with no other prepare in between. Prepares share a single slot, so an
 intervening prepare of any kind is rejected.
 
-All arguments match `all_to_all_v`; see it for their meaning. The
-trigger reuses them from this call, so `all_to_all_v_trigger` takes
-only the instruction this call returns.
+All arguments match `all_to_all_v`; see it for their meaning and
+current restrictions. The trigger reuses them from this call, so
+`all_to_all_v_trigger` takes only the instruction this call returns.
 
-**Current restrictions:**
-
-NeuronSwitch-based instances (the Trn3 Ultraserver)
-do not currently support the prepare/trigger split. Use plain
-`all_to_all_v` on those instance types.
-
-**Returns:** The `~nki.isa.NkiInstruction` to pass to the paired
+**Returns:** The `NkiInstruction` to pass to the paired
     `all_to_all_v_trigger`.
 
 ---
@@ -594,7 +573,7 @@ and 2 for other supported replica groups.
 > **Note:**
 >
 > This returns a `VirtualRegister` today. In a future release it will
-> return an `~nki.isa.NkiScalar`.
+> return an `NkiScalar`.
 >
 
 - **iteration_id** — Current ring step (typically the loop counter).
@@ -666,7 +645,7 @@ Get the rank ID of the current rank.
 > **Note:**
 >
 > This returns a `VirtualRegister` today. In a future release it will
-> return an `~nki.isa.NkiScalar`.
+> return an `NkiScalar`.
 >
 
 - **name** — (optional) name for the instruction.
@@ -728,6 +707,29 @@ same rank-list.
 | `div` | `rank_list_id = rank // operand`: `operand` consecutive ranks per rank-list. |
 | `mod` | `rank_list_id = rank % operand`: ranks `operand` apart share a rank-list. |
 | `bitwise_and` | `rank_list_id = rank & operand`: ranks sharing the bits selected by the `operand` bitmask share a rank-list. |
+
+---
+
+### nki.collectives.self_index_in_replica_group {#nki-collectives-self_index_in_replica_group}
+
+`nki.collectives.self_index_in_replica_group(replica_group, name)`
+
+**Signature:**
+```python
+collectives.self_index_in_replica_group(replica_group, name=None)
+```
+
+Get the caller's index within its own rank list of `replica_group`.
+
+With `replica_group = [[0, 1, 2, 3], [4, 5, 6, 7]]`, the caller on global
+rank 6 sits at position 2 of its rank list, so the API returns 2.
+
+It is an error if the caller appears in no rank list of `replica_group`.
+
+- **replica_group** — the replica group to resolve the caller's index within
+- **name** — (optional) name for the instruction.
+**Returns:** The caller's index within its own rank list, as an
+    `NkiScalar`
 
 ---
 

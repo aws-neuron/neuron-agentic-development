@@ -32,8 +32,7 @@
       "toolsSettings": {
         "crew": {
           "availableAgents": [
-            "neuron-framework-profile-analysis-vllm-neuron-agent",
-            "experimental-perfetto-explorer-agent"
+            "neuron-framework-profile-analysis-vllm-neuron-agent"
           ]
         }
       }

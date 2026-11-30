@@ -3,14 +3,10 @@
 from pathlib import Path
 
 
-_SKILL = Path("skills/experimental-neuron-framework-optimization")
+_SKILL = Path("skills/neuron-framework-optimization")
 RETIRED_FILES = tuple(
     _SKILL / relative
     for relative in (
-        "scripts/framework_loop.py",
-        "scripts/kernel_loop.py",
-        "scripts/STEP6_kernel_loop_integration.md",
-        "scripts/example_kernel_loop_job.json",
         "scripts/framework_gate/__init__.py",
         "scripts/framework_gate/common.py",
         "scripts/framework_gate/evidence.py",

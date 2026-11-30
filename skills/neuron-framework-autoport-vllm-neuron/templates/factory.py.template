@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# Created by Neuron Agentic Development (NAD)
 """Factory for {{CLASS_NAME}} model selection based on platform and configuration."""
 
 import torch.nn as nn

@@ -1,0 +1,363 @@
+{
+ "schema": "nad-collectives/1",
+ "platform": "trn3",
+ "lnc": 1,
+ "latency_unit": "microseconds",
+ "statistic": "p50",
+ "size_convention": "nccom-test size(B)",
+ "sizes_bytes": [
+  256,
+  1024,
+  4096,
+  16384,
+  65536,
+  262144,
+  1048576,
+  4194304,
+  16777216,
+  67108864,
+  268435456,
+  1073741824
+ ],
+ "records": [
+  {
+   "operation": "all_reduce",
+   "group_size": 128,
+   "stride": 1,
+   "placement": "contiguous",
+   "concurrent_groups": 1,
+   "latency_us": [
+    16.36,
+    16.73,
+    17.79,
+    18.08,
+    18.46,
+    17.88,
+    27.54,
+    71.73,
+    251.11,
+    489.4,
+    1857.8,
+    7430.74
+   ],
+   "source": {
+    "kind": "perf-bot",
+    "suite": "trn3pds_128r_lnc1_allinc",
+    "cadence": "nightly",
+    "date": "2026-10-20",
+    "runtime_commit": "kaena-runtime/develop@6535460344",
+    "suite_commit": "NcclLatencyTests@9c723d9 (groups verified)"
+   }
+  },
+  {
+   "operation": "all_reduce",
+   "group_size": 8,
+   "stride": 1,
+   "placement": "on_chip",
+   "concurrent_groups": 16,
+   "statistic": "avg",
+   "latency_us": [
+    3.7,
+    3.8,
+    3.8,
+    4.0,
+    4.7,
+    6.3,
+    11.1,
+    28.2,
+    95.7,
+    339.4,
+    1790.7,
+    13452.0
+   ],
+   "source": {
+    "kind": "perf-bot",
+    "suite": "trn3pds_128r_lnc1_8r_intrachip_tp8",
+    "cadence": "nightly",
+    "date": "2026-11-01",
+    "runtime_commit": "not stated in the nightly record",
+    "suite_commit": "NcclLatencyTests@9c723d9"
+   }
+  },
+  {
+   "operation": "all_reduce",
+   "group_size": 16,
+   "stride": 1,
+   "placement": "contiguous",
+   "concurrent_groups": 8,
+   "statistic": "avg",
+   "latency_us": [
+    9.2,
+    9.3,
+    9.5,
+    10.0,
+    11.1,
+    16.7,
+    32.1,
+    95.6,
+    163.7,
+    581.4,
+    2239.9,
+    8814.5
+   ],
+   "source": {
+    "kind": "perf-bot",
+    "suite": "trn3pds_128r_lnc1_16r_2chip_tp16",
+    "cadence": "nightly",
+    "date": "2026-10-31",
+    "runtime_commit": "not stated in the nightly record",
+    "suite_commit": "NcclLatencyTests@9c723d9"
+   }
+  },
+  {
+   "operation": "all_gather",
+   "group_size": 128,
+   "stride": 1,
+   "placement": "contiguous",
+   "concurrent_groups": 1,
+   "statistic": "avg",
+   "latency_us": [
+    29.5,
+    14.1,
+    8.7,
+    8.7,
+    9.4,
+    12.9,
+    18.3,
+    27.1,
+    83.7,
+    267.5,
+    944.7,
+    3743.4
+   ],
+   "source": {
+    "kind": "perf-bot",
+    "suite": "trn3pds_128r_lnc1_allinc",
+    "cadence": "nightly",
+    "date": "2026-10-31",
+    "runtime_commit": "not stated in the nightly record",
+    "suite_commit": "NcclLatencyTests@9c723d9"
+   }
+  },
+  {
+   "operation": "all_gather",
+   "group_size": 16,
+   "stride": 8,
+   "placement": "one_rank_per_chip",
+   "concurrent_groups": 8,
+   "statistic": "avg",
+   "latency_us": [
+    8.5,
+    7.7,
+    7.9,
+    8.1,
+    8.6,
+    13.2,
+    22.0,
+    77.4,
+    233.2,
+    924.3,
+    3712.0,
+    14752.8
+   ],
+   "source": {
+    "kind": "perf-bot",
+    "suite": "trn3pds_128r_lnc1_fsdp_intranode_1rank_per_chip",
+    "cadence": "nightly",
+    "date": "2026-10-31",
+    "runtime_commit": "not stated in the nightly record",
+    "suite_commit": "NcclLatencyTests@9c723d9"
+   }
+  },
+  {
+   "operation": "reduce_scatter",
+   "group_size": 128,
+   "stride": 1,
+   "placement": "contiguous",
+   "concurrent_groups": 1,
+   "statistic": "avg",
+   "latency_us": [
+    9.9,
+    9.8,
+    8.4,
+    8.6,
+    8.9,
+    10.0,
+    15.8,
+    31.3,
+    79.7,
+    262.2,
+    962.5,
+    3724.9
+   ],
+   "source": {
+    "kind": "perf-bot",
+    "suite": "trn3pds_128r_lnc1_allinc",
+    "cadence": "nightly",
+    "date": "2026-10-31",
+    "runtime_commit": "not stated in the nightly record",
+    "suite_commit": "NcclLatencyTests@9c723d9"
+   }
+  },
+  {
+   "operation": "all_to_all",
+   "group_size": 128,
+   "stride": 1,
+   "placement": "contiguous",
+   "concurrent_groups": 1,
+   "statistic": "avg",
+   "latency_us": [
+    25.7,
+    14.4,
+    13.0,
+    13.2,
+    15.4,
+    22.5,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null
+   ],
+   "source": {
+    "kind": "perf-bot",
+    "suite": "trn3pds_128r_lnc1_allinc",
+    "cadence": "nightly",
+    "date": "2026-10-31",
+    "runtime_commit": "not stated in the nightly record",
+    "suite_commit": "NcclLatencyTests@9c723d9"
+   }
+  },
+  {
+   "operation": "all_to_all",
+   "group_size": 8,
+   "stride": 1,
+   "placement": "on_chip",
+   "concurrent_groups": 1,
+   "statistic": "avg",
+   "latency_us": [
+    3.2,
+    3.3,
+    3.4,
+    3.4,
+    3.6,
+    4.5,
+    10.4,
+    35.0,
+    142.6,
+    502.8,
+    2017.9,
+    null
+   ],
+   "source": {
+    "kind": "perf-bot",
+    "suite": "trn3pds_8r_lnc1_allinc_so",
+    "cadence": "weekly",
+    "date": "2026-10-31",
+    "runtime_commit": "not stated in the nightly record",
+    "suite_commit": "NcclLatencyTests@9c723d9"
+   }
+  },
+  {
+   "operation": "all_to_all_v",
+   "group_size": 128,
+   "stride": 1,
+   "placement": "contiguous",
+   "concurrent_groups": 1,
+   "statistic": "avg",
+   "latency_us": [
+    82.9,
+    74.2,
+    72.7,
+    72.9,
+    73.6,
+    80.2,
+    105.4,
+    215.3,
+    680.7,
+    2587.7,
+    10144.0,
+    40444.0
+   ],
+   "source": {
+    "kind": "perf-bot",
+    "suite": "trn3pds_128r_lnc1_allinc",
+    "cadence": "nightly",
+    "date": "2026-10-31",
+    "runtime_commit": "not stated in the nightly record",
+    "suite_commit": "NcclLatencyTests@9c723d9 (alltoallv added by this commit)"
+   }
+  },
+  {
+   "operation": "all_reduce",
+   "group_size": 32,
+   "stride": 1,
+   "placement": "contiguous",
+   "concurrent_groups": 4,
+   "latency_us": [
+    10.155,
+    10.219,
+    10.391,
+    10.815,
+    11.616,
+    14.777,
+    24.584,
+    64.078,
+    137.638,
+    450.885,
+    1706.585,
+    6877.394
+   ],
+   "source": {
+    "kind": "hand-measured",
+    "tool": "nccom-test 2.0.31008.0 (aws-neuronx-tools 2.0.31008.0), aws-neuronx-collectives 2.x.84605.0, aws-neuronx-runtime-lib 2.x.85781.0",
+    "host": "trn3-planner2 (resource-pod-86150f74 desktop, trn3-dev1.48xlarge, UltraServer index 2), custom replica groups",
+    "date": "2026-11-02",
+    "provisional": true,
+    "replaced_by": "trn3pds_32r_lnc1_allinc_so",
+    "procedure": "perf-bot allinc flags (-d bf16 -n 5 -w 5 -I 5 -W 5, -t avg p50 p99) on custom replica groups; probe research/topology/trn3_collectives_probe_2026-11-02 (tag P1_ar32c4)",
+    "deviations": [
+     "4 concurrent groups of 32 contiguous ranks in a 128-rank job, not the standalone world the suite runs",
+     "standalone 32-rank world (tag P1_ar32s) matches within 5.8% at every size",
+     "the probe re-measured the shipped 128-rank AllReduce within 2.5% of the perf-bot p50 at every size"
+    ]
+   }
+  },
+  {
+   "operation": "all_reduce",
+   "group_size": 64,
+   "stride": 1,
+   "placement": "contiguous",
+   "concurrent_groups": 2,
+   "latency_us": [
+    11.097,
+    11.264,
+    12.175,
+    12.347,
+    13.19,
+    16.696,
+    28.213,
+    76.699,
+    197.012,
+    472.324,
+    1794.377,
+    6967.979
+   ],
+   "source": {
+    "kind": "hand-measured",
+    "tool": "nccom-test 2.0.31008.0 (aws-neuronx-tools 2.0.31008.0), aws-neuronx-collectives 2.x.84605.0, aws-neuronx-runtime-lib 2.x.85781.0",
+    "host": "trn3-planner2 (resource-pod-86150f74 desktop, trn3-dev1.48xlarge, UltraServer index 2), custom replica groups",
+    "date": "2026-11-02",
+    "provisional": true,
+    "replaced_by": "trn3pds_64r_lnc1_allinc_so",
+    "procedure": "perf-bot allinc flags (-d bf16 -n 5 -w 5 -I 5 -W 5, -t avg p50 p99) on custom replica groups; probe research/topology/trn3_collectives_probe_2026-11-02 (tag P1_ar64c2)",
+    "deviations": [
+     "2 concurrent groups of 64 contiguous ranks in a 128-rank job, not the standalone world the suite runs",
+     "standalone 64-rank world (tag P1_ar64s) matches within 4.1% at every size",
+     "the probe re-measured the shipped 128-rank AllReduce within 2.5% of the perf-bot p50 at every size"
+    ]
+   }
+  }
+ ]
+}

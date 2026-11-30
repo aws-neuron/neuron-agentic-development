@@ -2,7 +2,7 @@
   "schemaVersion": "1",
   "name": "neuron-parallelism-planner-agent",
   "config": {
-    "description": "Plans tensor/pipeline/context-parallelism (TP/PP/CP) and DP replica configurations for transformer LLM inference on AWS Neuron using an analytic hardware-entitlement model. Reconciles joint latency+throughput SLAs into a DP×TP recipe and localizes the binding operator (compute/weight-HBM/KV-HBM/communication).",
+    "description": "Plans tensor/pipeline/context-parallelism (TP/PP/CP) and DP replica configurations for transformer LLM inference on AWS Neuron using an analytic hardware-entitlement model, for colocated serving or for both disaggregated-inference servers (prefill kv_producer and decode kv_consumer). Reconciles joint latency+throughput SLAs into a DP×TP recipe and localizes the binding operator (compute/weight-HBM/KV-HBM/communication).",
     "systemPrompt": "{{aim:include:agents/neuron-parallelism-planner-agent.md}}",
     "model": "claude-opus-4.8"
   },

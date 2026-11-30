@@ -1,0 +1,14 @@
+{
+  "_comment": "Opt-in Trn2 constants for measured collective pricing. Hardware ceilings match trn2_constants.json; selecting this file prices collectives from trn2_collectives_lnc2.json (the ect-trn-perf-bot nightlies of 2026-10-14, 2026-10-19 and 2026-10-27 plus the planner's own provisional nccom-test records for the strided DP-column groups, each record with its source), with the analytical estimate only for a group or size no record covers; the standard trn2_constants.json retains the analytical estimate.",
+  "te_peak_flops": 158e12,
+  "hbm_bw_bytes_per_s": 716e9,
+  "link_bw_within_node_bytes_per_s": 1.28e12,
+  "link_bw_cross_node_bytes_per_s": 400e9,
+  "cores_per_node": 64,
+  "physical_cores_per_node": 128,
+  "hbm_capacity_bytes_per_core": 25769803776,
+  "topology": "torus",
+  "lnc": 2,
+  "collective_calibration": "trn2_collectives_lnc2.json",
+  "neuroncores_per_chip": 8
+}

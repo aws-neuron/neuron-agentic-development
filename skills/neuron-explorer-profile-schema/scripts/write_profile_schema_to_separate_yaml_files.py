@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Split `neuron-explorer --show-profile-schema` output into per-table YAML files.
+"""Split `neuron-explorer view --show-profile-schema` output into per-table YAML files.
 
-`neuron-explorer --show-profile-schema` (with parquet output format) prints all
+`neuron-explorer view --show-profile-schema` (with parquet output format) prints all
 schema YAML files concatenated and separated by `---`. This script reads that
 combined stream from stdin and writes one file per table, named by the
 top-level YAML key (e.g. `Instruction:` -> `Instruction.yaml`).
@@ -9,7 +9,7 @@ top-level YAML key (e.g. `Instruction:` -> `Instruction.yaml`).
 The OpenAPI root document (starts with `openapi:`) is written as `schema.yaml`.
 
 Usage:
-    neuron-explorer --show-profile-schema | \\
+    neuron-explorer view --show-profile-schema | \\
         write_profile_schema_to_separate_yaml_files.py [--out DIR]
 
 Default output directory is ./schema/ relative to the current working dir.
@@ -51,7 +51,7 @@ def _top_level_key(chunk: str) -> str | None:
 
 def split_schema(blob: str) -> list[tuple[str, str]]:
     """Split the combined schema stream into (filename, content) pairs."""
-    # `neuron-explorer --show-profile-schema` joins per-table YAML files with
+    # `neuron-explorer view --show-profile-schema` joins per-table YAML files with
     # a literal `---` separator and no surrounding whitespace. Some upstream
     # files don't end with a newline, so the separator may not be on its own
     # line. Split on any `---` and detect each chunk's top-level key. The

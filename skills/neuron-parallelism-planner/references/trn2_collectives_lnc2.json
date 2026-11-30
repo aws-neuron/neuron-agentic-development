@@ -1,0 +1,341 @@
+{
+  "schema": "nad-collectives/1",
+  "platform": "trn2",
+  "lnc": 2,
+  "latency_unit": "microseconds",
+  "statistic": "p50",
+  "size_convention": "nccom-test size(B)",
+  "sizes_bytes": [256, 1024, 4096, 16384, 65536, 262144, 1048576, 4194304, 16777216, 67108864, 268435456, 1073741824],
+  "records": [
+    {
+      "operation": "all_reduce",
+      "group_size": 4,
+      "stride": 1,
+      "placement": "on_chip",
+      "concurrent_groups": 1,
+      "latency_us": [8.0, 8.1, 8.2, 8.5, 10.6, 12.5, 19.4, 41.8, 129.0, 521.0, 3384.9, 13453.9],
+      "source": {"kind": "perf-bot", "suite": "trn2_48xl_4r_lnc2_allinc", "cadence": "nightly", "date": "2026-10-14", "runtime_commit": "kaena-runtime/develop@6532241932", "suite_commit": "NcclLatencyTests@9c723d9 (groups verified)"}
+    },
+    {
+      "operation": "all_reduce",
+      "group_size": 8,
+      "stride": 1,
+      "placement": "contiguous",
+      "concurrent_groups": 1,
+      "latency_us": [8.0, 8.1, 8.5, 10.6, 18.1, 25.1, 36.7, 80.6, 268.2, 1063.9, 4311.1, 17559.7],
+      "source": {"kind": "perf-bot", "suite": "trn2_48xl_8r_lnc2_allinc", "cadence": "nightly", "date": "2026-10-14", "runtime_commit": "kaena-runtime/develop@6532241932", "suite_commit": "NcclLatencyTests@9c723d9 (groups verified)"}
+    },
+    {
+      "operation": "all_reduce",
+      "group_size": 16,
+      "stride": 1,
+      "placement": "contiguous",
+      "concurrent_groups": 1,
+      "latency_us": [8.7, 8.8, 9.2, 12.7, 19.0, 26.3, 49.5, 100.3, 203.1, 656.9, 2511.6, 10150.5],
+      "source": {"kind": "perf-bot", "suite": "trn2_48xl_16r_lnc2_allinc", "cadence": "nightly", "date": "2026-10-14", "runtime_commit": "kaena-runtime/develop@6532241932", "suite_commit": "NcclLatencyTests@9c723d9 (groups verified)"}
+    },
+    {
+      "operation": "all_reduce",
+      "group_size": 32,
+      "stride": 1,
+      "placement": "contiguous",
+      "concurrent_groups": 1,
+      "latency_us": [9.8, 10.0, 10.8, 17.9, 20.7, 26.9, 54.6, 167.7, 255.8, 741.8, 2591.8, 10328.8],
+      "source": {"kind": "perf-bot", "suite": "trn2_48xl_32r_lnc2_allinc", "cadence": "nightly", "date": "2026-10-14", "runtime_commit": "kaena-runtime/develop@6532241932", "suite_commit": "NcclLatencyTests@9c723d9 (groups verified)"}
+    },
+    {
+      "operation": "all_reduce",
+      "group_size": 64,
+      "stride": 1,
+      "placement": "contiguous",
+      "concurrent_groups": 1,
+      "latency_us": [10.4, 10.8, 13.5, 22.6, 23.2, 27.6, 52.3, 104.5, 263.1, 657.7, 1776.8, 6422.4],
+      "source": {"kind": "perf-bot", "suite": "trn2_48xl_64r_lnc2_allinc", "cadence": "nightly", "date": "2026-10-14", "runtime_commit": "kaena-runtime/develop@6532241932", "suite_commit": "NcclLatencyTests@9c723d9 (groups verified)"}
+    },
+    {
+      "operation": "all_gather",
+      "group_size": 4,
+      "stride": 1,
+      "placement": "on_chip",
+      "concurrent_groups": 1,
+      "latency_us": [3.3, 3.6, 3.6, 3.7, 3.9, 5.0, 11.7, 21.8, 61.8, 239.2, 1419.6, 7263.3],
+      "source": {"kind": "perf-bot", "suite": "trn2_48xl_4r_lnc2_allinc", "cadence": "nightly", "date": "2026-10-14", "runtime_commit": "kaena-runtime/develop@6532241932", "suite_commit": "NcclLatencyTests@9c723d9 (groups verified)"}
+    },
+    {
+      "operation": "all_gather",
+      "group_size": 8,
+      "stride": 1,
+      "placement": "contiguous",
+      "concurrent_groups": 1,
+      "latency_us": [7.5, 7.5, 7.5, 7.8, 8.3, 11.6, 18.7, 40.8, 120.6, 449.8, 1860.6, 7627.4],
+      "source": {"kind": "perf-bot", "suite": "trn2_48xl_8r_lnc2_allinc", "cadence": "nightly", "date": "2026-10-14", "runtime_commit": "kaena-runtime/develop@6532241932", "suite_commit": "NcclLatencyTests@9c723d9 (groups verified)"}
+    },
+    {
+      "operation": "all_gather",
+      "group_size": 16,
+      "stride": 1,
+      "placement": "contiguous",
+      "concurrent_groups": 1,
+      "latency_us": [6.5, 6.2, 6.4, 6.5, 7.2, 10.6, 20.1, 39.7, 119.3, 397.4, 1454.0, 5714.6],
+      "source": {"kind": "perf-bot", "suite": "trn2_48xl_16r_lnc2_allinc", "cadence": "nightly", "date": "2026-10-14", "runtime_commit": "kaena-runtime/develop@6532241932", "suite_commit": "NcclLatencyTests@9c723d9 (groups verified)"}
+    },
+    {
+      "operation": "all_gather",
+      "group_size": 32,
+      "stride": 1,
+      "placement": "contiguous",
+      "concurrent_groups": 1,
+      "latency_us": [8.7, 7.2, 6.9, 7.1, 7.5, 10.2, 22.8, 70.1, 151.0, 411.7, 1395.7, 5497.5],
+      "source": {"kind": "perf-bot", "suite": "trn2_48xl_32r_lnc2_allinc", "cadence": "nightly", "date": "2026-10-14", "runtime_commit": "kaena-runtime/develop@6532241932", "suite_commit": "NcclLatencyTests@9c723d9 (groups verified)"}
+    },
+    {
+      "operation": "all_gather",
+      "group_size": 64,
+      "stride": 1,
+      "placement": "contiguous",
+      "concurrent_groups": 1,
+      "latency_us": [12.5, 9.5, 9.1, 8.3, 8.5, 10.3, 22.0, 43.2, 119.8, 351.1, 804.9, 2759.6],
+      "source": {"kind": "perf-bot", "suite": "trn2_48xl_64r_lnc2_allinc", "cadence": "nightly", "date": "2026-10-14", "runtime_commit": "kaena-runtime/develop@6532241932", "suite_commit": "NcclLatencyTests@9c723d9 (groups verified)"}
+    },
+    {
+      "operation": "reduce_scatter",
+      "group_size": 4,
+      "stride": 1,
+      "placement": "on_chip",
+      "concurrent_groups": 1,
+      "latency_us": [8.5, 8.8, 8.8, 8.9, 9.1, 9.3, 13.6, 27.5, 81.3, 356.6, 1866.8, 9455.2],
+      "source": {"kind": "perf-bot", "suite": "trn2_48xl_4r_lnc2_allinc", "cadence": "nightly", "date": "2026-10-14", "runtime_commit": "kaena-runtime/develop@6532241932", "suite_commit": "NcclLatencyTests@9c723d9 (groups verified)"}
+    },
+    {
+      "operation": "reduce_scatter",
+      "group_size": 8,
+      "stride": 1,
+      "placement": "contiguous",
+      "concurrent_groups": 1,
+      "latency_us": [11.6, 11.8, 12.1, 12.4, 12.8, 14.9, 21.6, 48.9, 160.2, 629.2, 2482.2, 9934.0],
+      "source": {"kind": "perf-bot", "suite": "trn2_48xl_8r_lnc2_allinc", "cadence": "nightly", "date": "2026-10-14", "runtime_commit": "kaena-runtime/develop@6532241932", "suite_commit": "NcclLatencyTests@9c723d9 (groups verified)"}
+    },
+    {
+      "operation": "reduce_scatter",
+      "group_size": 16,
+      "stride": 1,
+      "placement": "contiguous",
+      "concurrent_groups": 1,
+      "latency_us": [11.7, 11.7, 12.4, 12.7, 13.2, 16.6, 29.1, 63.9, 114.3, 356.4, 1337.6, 5297.8],
+      "source": {"kind": "perf-bot", "suite": "trn2_48xl_16r_lnc2_allinc", "cadence": "nightly", "date": "2026-10-14", "runtime_commit": "kaena-runtime/develop@6532241932", "suite_commit": "NcclLatencyTests@9c723d9 (groups verified)"}
+    },
+    {
+      "operation": "reduce_scatter",
+      "group_size": 32,
+      "stride": 1,
+      "placement": "contiguous",
+      "concurrent_groups": 1,
+      "latency_us": [12.2, 12.2, 12.4, 13.2, 13.8, 17.3, 29.6, 84.8, 144.9, 396.7, 1340.8, 5296.0],
+      "source": {"kind": "perf-bot", "suite": "trn2_48xl_32r_lnc2_allinc", "cadence": "nightly", "date": "2026-10-14", "runtime_commit": "kaena-runtime/develop@6532241932", "suite_commit": "NcclLatencyTests@9c723d9 (groups verified)"}
+    },
+    {
+      "operation": "reduce_scatter",
+      "group_size": 64,
+      "stride": 1,
+      "placement": "contiguous",
+      "concurrent_groups": 1,
+      "latency_us": [14.6, 14.6, 14.6, 14.9, 15.4, 18.0, 28.2, 62.6, 145.0, 365.0, 1034.2, 3828.0],
+      "source": {"kind": "perf-bot", "suite": "trn2_48xl_64r_lnc2_allinc", "cadence": "nightly", "date": "2026-10-14", "runtime_commit": "kaena-runtime/develop@6532241932", "suite_commit": "NcclLatencyTests@9c723d9 (groups verified)"}
+    },
+    {
+      "operation": "all_to_all",
+      "group_size": 4,
+      "stride": 1,
+      "placement": "on_chip",
+      "concurrent_groups": 1,
+      "latency_us": [5.9, 6.2, 6.2, 6.3, 6.5, 7.8, 13.7, 39.2, 140.3, 545.9, 2284.2, 8945.0],
+      "source": {"kind": "perf-bot", "suite": "trn2_48xl_4r_lnc2_allinc", "cadence": "nightly", "date": "2026-10-14", "runtime_commit": "kaena-runtime/develop@6532241932", "suite_commit": "NcclLatencyTests@9c723d9 (groups verified)"}
+    },
+    {
+      "operation": "all_to_all",
+      "group_size": 8,
+      "stride": 1,
+      "placement": "contiguous",
+      "concurrent_groups": 1,
+      "latency_us": [7.4, 7.5, 7.5, 7.7, 8.4, 11.7, 29.2, 102.7, 396.5, 1390.6, 5870.0, 23214.9],
+      "source": {"kind": "perf-bot", "suite": "trn2_48xl_8r_lnc2_allinc", "cadence": "nightly", "date": "2026-10-14", "runtime_commit": "kaena-runtime/develop@6532241932", "suite_commit": "NcclLatencyTests@9c723d9 (groups verified)"}
+    },
+    {
+      "operation": "all_to_all",
+      "group_size": 16,
+      "stride": 1,
+      "placement": "contiguous",
+      "concurrent_groups": 1,
+      "latency_us": [13.6, 13.9, 14.1, 14.2, 15.0, 19.6, 44.9, 153.2, 586.7, 2577.9, 10287.4, 41184.6],
+      "source": {"kind": "perf-bot", "suite": "trn2_48xl_16r_lnc2_allinc", "cadence": "nightly", "date": "2026-10-14", "runtime_commit": "kaena-runtime/develop@6532241932", "suite_commit": "NcclLatencyTests@9c723d9 (groups verified)"}
+    },
+    {
+      "operation": "all_to_all",
+      "group_size": 32,
+      "stride": 1,
+      "placement": "contiguous",
+      "concurrent_groups": 1,
+      "latency_us": [19.05, 19.34, 18.95, 19.12, 19.71, 23.58, 50.08, 168.54, 652.67, 2772.48, 11088.65, 44666.38],
+      "source": {"kind": "perf-bot", "suite": "trn2_48xl_32r_lnc2_allinc", "cadence": "nightly", "date": "2026-10-19", "runtime_commit": "kaena-runtime/develop@6534810337", "suite_commit": "NcclLatencyTests@9c723d9 (groups verified)"}
+    },
+    {
+      "operation": "all_to_all",
+      "group_size": 64,
+      "stride": 1,
+      "placement": "contiguous",
+      "concurrent_groups": 1,
+      "latency_us": [33.57, 33.15, 33.45, 32.38, 32.6, 34.48, 55.68, 193.24, 762.07, 3081.39, 12342.04, 49403.41],
+      "source": {"kind": "perf-bot", "suite": "trn2_48xl_64r_lnc2_allinc", "cadence": "nightly", "date": "2026-10-19", "runtime_commit": "kaena-runtime/develop@6534810337", "suite_commit": "NcclLatencyTests@9c723d9 (groups verified)"}
+    },
+    {
+      "operation": "all_gather",
+      "group_size": 16,
+      "stride": 4,
+      "placement": "one_rank_per_chip",
+      "concurrent_groups": 4,
+      "latency_us": [51.249, 51.51, 51.845, 52.91, 55.163, 67.8, 72.551, 93.2, 227.819, 790.354, 3063.478, 12216.287],
+      "p99_us": [55.602, 55.401, 56.135, 57.436, 59.106, 72.268, 76.811, 97.773, 238.913, 819.399, 3123.698, 12335.317],
+      "source": {"kind": "hand-measured", "tool": "nccom-test 2.0.31008.0 (kaena-tools develop@7554004), collectives 2.x.84605, runtime 2.x.85781", "host": "trn2.48xlarge", "date": "2026-10-28", "provisional": true, "replaced_by": "trn2_48xl_64r_lnc2_w64_g16_s4", "procedure": "nccom-test flags of trn2_48xl_64r_lnc2_w64_g16_s4", "deviations": ["no -c output check (host-side, outside the timed op)", "-f 4: only the 12 grid sizes", "1 GB measured without --unique-buff: 20 unique 1 GB buffers per rank do not fit the logical core's HBM", "--unique-buff up to 256 MB: the perf-bot applies it only up to 16 MB (max_unique_buff_size), so 64 MB and 256 MB differ from its runs and 1 GB matches"]}
+    },
+    {
+      "operation": "all_gather",
+      "group_size": 2,
+      "stride": 16,
+      "placement": "one_rank_per_chip",
+      "concurrent_groups": 32,
+      "latency_us": [20.748, 20.503, 20.69, 24.919, 24.928, 25.667, 33.82, 115.507, 387.063, 1381.564, 5708.628, 22788.253],
+      "p99_us": [24.431, 24.017, 24.669, 28.218, 27.988, 28.642, 53.716, 128.217, 421.464, 1646.123, 6390.392, 24794.652],
+      "source": {"kind": "hand-measured", "tool": "nccom-test 2.0.31008.0 (kaena-tools develop@7554004), collectives 2.x.84605, runtime 2.x.85781", "host": "trn2.48xlarge", "date": "2026-10-28", "provisional": true, "replaced_by": "trn2_48xl_64r_lnc2_w64_g2_s16", "procedure": "nccom-test flags of trn2_48xl_64r_lnc2_w64_g2_s16", "deviations": ["no -c output check (host-side, outside the timed op)", "-f 4: only the 12 grid sizes", "1 GB measured without --unique-buff: 20 unique 1 GB buffers per rank do not fit the logical core's HBM", "--unique-buff up to 256 MB: the perf-bot applies it only up to 16 MB (max_unique_buff_size), so 64 MB and 256 MB differ from its runs and 1 GB matches"]}
+    },
+    {
+      "operation": "reduce_scatter",
+      "group_size": 2,
+      "stride": 16,
+      "placement": "one_rank_per_chip",
+      "concurrent_groups": 32,
+      "latency_us": [20.383, 20.465, 20.439, 24.452, 24.399, 25.752, 31.603, 113.859, 425.593, 1599.966, 6403.76, 25639.33],
+      "p99_us": [24.018, 24.259, 23.927, 28.034, 28.267, 29.603, 44.569, 131.122, 442.608, 1617.14, 6453.79, 25712.162],
+      "source": {"kind": "hand-measured", "tool": "nccom-test 2.0.31008.0 (kaena-tools develop@7554004), collectives 2.x.84605, runtime 2.x.85781", "host": "trn2.48xlarge", "date": "2026-10-28", "provisional": true, "replaced_by": "trn2_48xl_64r_lnc2_w64_g2_s16", "procedure": "nccom-test flags of trn2_48xl_64r_lnc2_w64_g2_s16", "deviations": ["no -c output check (host-side, outside the timed op)", "-f 4: only the 12 grid sizes"]}
+    },
+    {
+      "operation": "all_gather",
+      "group_size": 2,
+      "stride": 4,
+      "placement": "one_rank_per_chip",
+      "concurrent_groups": 32,
+      "latency_us": [20.59, 20.526, 20.359, 25.094, 25.396, 26.415, 32.276, 109.723, 387.153, 1444.625, 5634.654, 22812.73],
+      "p99_us": [24.297, 24.275, 24.29, 27.803, 28.321, 28.863, 48.842, 127.755, 421.384, 1600.352, 6372.172, 24636.875],
+      "source": {"kind": "hand-measured", "tool": "nccom-test 2.0.31008.0 (kaena-tools develop@7554004), collectives 2.x.84605, runtime 2.x.85781", "host": "trn2.48xlarge", "date": "2026-10-28", "provisional": true, "replaced_by": "trn2_48xl_64r_lnc2_w64_g2_s4", "procedure": "nccom-test flags of trn2_48xl_64r_lnc2_w64_g2_s4", "deviations": ["no -c output check (host-side, outside the timed op)", "-f 4: only the 12 grid sizes", "1 GB measured without --unique-buff: 20 unique 1 GB buffers per rank do not fit the logical core's HBM", "--unique-buff up to 256 MB: the perf-bot applies it only up to 16 MB (max_unique_buff_size), so 64 MB and 256 MB differ from its runs and 1 GB matches"]}
+    },
+    {
+      "operation": "reduce_scatter",
+      "group_size": 2,
+      "stride": 4,
+      "placement": "one_rank_per_chip",
+      "concurrent_groups": 32,
+      "latency_us": [20.324, 20.387, 20.266, 24.567, 24.501, 26.012, 31.78, 114.771, 430.008, 1599.176, 6410.363, 25638.199],
+      "p99_us": [24.575, 24.28, 24.488, 27.799, 27.828, 29.378, 47.389, 129.151, 441.834, 1643.61, 6460.617, 25711.911],
+      "source": {"kind": "hand-measured", "tool": "nccom-test 2.0.31008.0 (kaena-tools develop@7554004), collectives 2.x.84605, runtime 2.x.85781", "host": "trn2.48xlarge", "date": "2026-10-28", "provisional": true, "replaced_by": "trn2_48xl_64r_lnc2_w64_g2_s4", "procedure": "nccom-test flags of trn2_48xl_64r_lnc2_w64_g2_s4", "deviations": ["no -c output check (host-side, outside the timed op)", "-f 4: only the 12 grid sizes"]}
+    },
+    {
+      "operation": "all_gather",
+      "group_size": 4,
+      "stride": 16,
+      "placement": "one_rank_per_chip",
+      "concurrent_groups": 16,
+      "latency_us": [19.118, 19.183, 19.368, 19.86, 24.694, 26.806, 36.721, 86.454, 293.584, 1138.301, 4519.409, 18018.092],
+      "p99_us": [20.824, 20.885, 21.206, 21.423, 26.194, 28.511, 38.766, 89.866, 296.172, 1145.551, 4538.819, 18110.194],
+      "source": {"kind": "hand-measured", "tool": "nccom-test 2.0.31008.0 (kaena-tools develop@7554004), collectives 2.x.84605, runtime 2.x.85781", "host": "trn2.48xlarge", "date": "2026-10-28", "provisional": true, "replaced_by": "trn2_48xl_64r_lnc2_w64_g4_s16", "procedure": "nccom-test flags of trn2_48xl_64r_lnc2_w64_g4_s16", "deviations": ["no -c output check (host-side, outside the timed op)", "-f 4: only the 12 grid sizes", "1 GB measured without --unique-buff: 20 unique 1 GB buffers per rank do not fit the logical core's HBM", "--unique-buff up to 256 MB: the perf-bot applies it only up to 16 MB (max_unique_buff_size), so 64 MB and 256 MB differ from its runs and 1 GB matches"]}
+    },
+    {
+      "operation": "reduce_scatter",
+      "group_size": 4,
+      "stride": 16,
+      "placement": "one_rank_per_chip",
+      "concurrent_groups": 16,
+      "latency_us": [18.47, 18.89, 19.232, 19.941, 23.944, 27.2, 38.997, 96.585, 333.616, 1300.134, 5164.739, 20631.34],
+      "p99_us": [20.249, 20.24, 20.731, 21.476, 25.514, 29.083, 40.216, 98.418, 335.269, 1304.612, 5204.701, 20718.645],
+      "source": {"kind": "hand-measured", "tool": "nccom-test 2.0.31008.0 (kaena-tools develop@7554004), collectives 2.x.84605, runtime 2.x.85781", "host": "trn2.48xlarge", "date": "2026-10-28", "provisional": true, "replaced_by": "trn2_48xl_64r_lnc2_w64_g4_s16", "procedure": "nccom-test flags of trn2_48xl_64r_lnc2_w64_g4_s16", "deviations": ["no -c output check (host-side, outside the timed op)", "-f 4: only the 12 grid sizes"]}
+    },
+    {
+      "operation": "all_gather",
+      "group_size": 4,
+      "stride": 4,
+      "placement": "one_rank_per_chip",
+      "concurrent_groups": 16,
+      "latency_us": [19.116, 19.256, 19.314, 19.755, 24.65, 26.794, 36.666, 86.52, 293.552, 1138.554, 4517.673, 18012.933],
+      "p99_us": [20.74, 20.95, 20.954, 21.364, 26.557, 28.745, 38.707, 89.521, 296.057, 1144.907, 4537.523, 18107.163],
+      "source": {"kind": "hand-measured", "tool": "nccom-test 2.0.31008.0 (kaena-tools develop@7554004), collectives 2.x.84605, runtime 2.x.85781", "host": "trn2.48xlarge", "date": "2026-10-28", "provisional": true, "replaced_by": "trn2_48xl_64r_lnc2_w64_g4_s4", "procedure": "nccom-test flags of trn2_48xl_64r_lnc2_w64_g4_s4", "deviations": ["no -c output check (host-side, outside the timed op)", "-f 4: only the 12 grid sizes", "1 GB measured without --unique-buff: 20 unique 1 GB buffers per rank do not fit the logical core's HBM", "--unique-buff up to 256 MB: the perf-bot applies it only up to 16 MB (max_unique_buff_size), so 64 MB and 256 MB differ from its runs and 1 GB matches"]}
+    },
+    {
+      "operation": "reduce_scatter",
+      "group_size": 4,
+      "stride": 4,
+      "placement": "one_rank_per_chip",
+      "concurrent_groups": 16,
+      "latency_us": [18.513, 18.697, 19.188, 19.852, 24.027, 27.256, 39.001, 96.542, 333.671, 1300.227, 5164.485, 20631.785],
+      "p99_us": [20.132, 20.162, 20.618, 21.459, 25.779, 29.071, 40.292, 98.348, 335.475, 1304.734, 5201.989, 20719.464],
+      "source": {"kind": "hand-measured", "tool": "nccom-test 2.0.31008.0 (kaena-tools develop@7554004), collectives 2.x.84605, runtime 2.x.85781", "host": "trn2.48xlarge", "date": "2026-10-28", "provisional": true, "replaced_by": "trn2_48xl_64r_lnc2_w64_g4_s4", "procedure": "nccom-test flags of trn2_48xl_64r_lnc2_w64_g4_s4", "deviations": ["no -c output check (host-side, outside the timed op)", "-f 4: only the 12 grid sizes"]}
+    },
+    {
+      "operation": "all_gather",
+      "group_size": 8,
+      "stride": 4,
+      "placement": "one_rank_per_chip",
+      "concurrent_groups": 8,
+      "latency_us": [29.557, 29.593, 30.214, 30.578, 37.579, 39.671, 47.963, 92.421, 314.919, 1209.348, 4800.653, 19157.482],
+      "p99_us": [33.237, 33.168, 33.309, 33.687, 40.267, 42.494, 50.591, 100.728, 321.495, 1221.886, 4833.985, 19274.56],
+      "source": {"kind": "hand-measured", "tool": "nccom-test 2.0.31008.0 (kaena-tools develop@7554004), collectives 2.x.84605, runtime 2.x.85781", "host": "trn2.48xlarge", "date": "2026-10-28", "provisional": true, "procedure": "nccom-test flags of the trn2 w64 weekly suites, group file custom_rgs/w64_g8_s4.json", "deviations": ["no -c output check (host-side, outside the timed op)", "-f 4: only the 12 grid sizes", "1 GB measured without --unique-buff: 20 unique 1 GB buffers per rank do not fit the logical core's HBM", "--unique-buff up to 256 MB: the perf-bot applies it only up to 16 MB (max_unique_buff_size), so 64 MB and 256 MB differ from its runs and 1 GB matches"]}
+    },
+    {
+      "operation": "all_to_all_v",
+      "group_size": 4,
+      "stride": 1,
+      "placement": "on_chip",
+      "concurrent_groups": 16,
+      "latency_us": [20.15, 20.22, 20.28, 20.71, 22.3, 29.13, 58.11, 174.22, 638.65, null, null, null],
+      "p99_us": [23.35, 23.42, 23.57, 24.0, 25.64, 32.42, 61.4, 177.38, 641.91, null, null, null],
+      "source": {"kind": "perf-bot", "suite": "trn2_48xl_64r_lnc2_a2av_4r_intrachip_tp4", "cadence": "nightly", "date": "2026-10-27", "runtime_commit": "kaena-runtime/develop@6539601466", "suite_commit": "NcclLatencyTests@9c723d9, custom_rgs/64r_lnc2_4r_intrachip.json"}
+    },
+    {
+      "operation": "all_to_all_v",
+      "group_size": 8,
+      "stride": 1,
+      "placement": "contiguous",
+      "concurrent_groups": 8,
+      "latency_us": [52.95, 53.05, 53.25, 54.3, 58.99, 78.42, 157.43, 478.45, 1762.61, null, null, null],
+      "p99_us": [56.48, 56.44, 56.75, 57.65, 62.48, 82.15, 161.03, 481.98, 1766.22, null, null, null],
+      "source": {"kind": "perf-bot", "suite": "trn2_48xl_64r_lnc2_a2av_8r_2chip_tp8", "cadence": "nightly", "date": "2026-10-27", "runtime_commit": "kaena-runtime/develop@6539601466", "suite_commit": "NcclLatencyTests@9c723d9, custom_rgs/64r_lnc2_8r_2chip.json"}
+    },
+    {
+      "operation": "all_to_all_v",
+      "group_size": 16,
+      "stride": 4,
+      "placement": "one_rank_per_chip",
+      "concurrent_groups": 4,
+      "latency_us": [46.41, 46.32, 46.42, 46.63, 47.2, 51.38, 92.52, 271.02, 993.52, null, null, null],
+      "p99_us": [50.02, 49.8, 50.06, 50.0, 50.86, 56.21, 100.45, 280.85, 1004.33, null, null, null],
+      "source": {"kind": "perf-bot", "suite": "trn2_48xl_64r_lnc2_crg", "cadence": "nightly", "date": "2026-10-27", "runtime_commit": "kaena-runtime/develop@6539601466", "suite_commit": "NcclLatencyTests@9c723d9, custom_rgs/64r_lnc2_1rpc_interchip.json"}
+    },
+    {
+      "operation": "all_gather",
+      "group_size": 2,
+      "stride": 1,
+      "placement": "on_chip",
+      "concurrent_groups": 1,
+      "latency_us": [2.558, 2.709, 2.766, 2.953, 3.104, 3.851, 8.535, 22.677, 192.281, 738.623, 2922.949, 11662.362],
+      "p99_us": [4.306, 4.752, 4.801, 4.749, 4.84, 5.695, 10.663, 26.821, 195.523, 742.713, 2928.011, 11670.112],
+      "source": {"kind": "hand-measured", "tool": "nccom-test 2.0.31008.0 (kaena-tools develop@7554004), collectives 2.x.84605, runtime 2.x.85781", "host": "trn2.48xlarge", "date": "2026-10-28", "provisional": true, "replaced_by": "trn2_48xl_2r_lnc2_allinc", "procedure": "nccom-test flags of trn2_48xl_2r_lnc2_allinc", "deviations": ["no -c output check (host-side, outside the timed op)", "-f 4: only the 12 grid sizes", "1 GB measured without --unique-buff: 20 unique 1 GB buffers per rank do not fit the logical core's HBM", "--unique-buff up to 256 MB: the perf-bot applies it only up to 16 MB (max_unique_buff_size), so 64 MB and 256 MB differ from its runs and 1 GB matches"]}
+    },
+    {
+      "operation": "reduce_scatter",
+      "group_size": 2,
+      "stride": 1,
+      "placement": "on_chip",
+      "concurrent_groups": 1,
+      "latency_us": [4.574, 4.755, 4.756, 4.952, 5.15, 6.941, 11.969, 30.893, 108.337, 416.706, 1639.831, null],
+      "p99_us": [6.47, 6.569, 6.618, 6.795, 6.895, 8.794, 13.789, 33.053, 111.127, 419.403, 1644.736, null],
+      "source": {"kind": "hand-measured", "tool": "nccom-test 2.0.31008.0 (kaena-tools develop@7554004), collectives 2.x.84605, runtime 2.x.85781", "host": "trn2.48xlarge", "date": "2026-10-28", "provisional": true, "replaced_by": "trn2_48xl_2r_lnc2_allinc", "procedure": "nccom-test flags of trn2_48xl_2r_lnc2_allinc", "deviations": ["no -c output check (host-side, outside the timed op)", "-f 4: only the 12 grid sizes", "1 GB point withdrawn: 9.9x the 256 MB point, where every other record steps about 4x; re-measure pending"]}
+    }
+  ]
+}

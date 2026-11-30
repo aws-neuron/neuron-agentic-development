@@ -9,11 +9,12 @@ introduced the backward-incompatible change, written as `0.x.0+` — meaning "en
 that release onward, including the current one". A rule marked `0.4.0+` is a compilation
 failure on 0.4.0 and every release after it. Rules with no version annotation are baseline
 requirements that hold in every numbered release. The latest release these constraints were
-validated against is **0.7.0**; when a newer release lands, add rows rather than renaming
+validated against is **0.8.0**; when a newer release lands, add rows rather than renaming
 the document.
 
-A few rules apply only under the legacy `custom` frontend and are marked as such — see
-[Frontend selection](#frontend-selection-custom-vs-standard) below for what that means.
+A few rules applied only under the legacy `custom` frontend, which 0.8.0 removed. They are kept
+for 0.7.0 users and marked as such — see
+[Frontend selection](#frontend-selection-custom-vs-standard) below.
 
 ## Reference Kernel
 
@@ -80,8 +81,8 @@ mandatory in every current version. Violating ANY is a compilation failure.
 | `0.3.0+` | deprecated dynamic-source tensor copy API | `nisa.tensor_copy()` with `.ap()` and `scalar_offset` |
 | `0.3.0+` | deprecated dynamic-destination tensor copy API | `nisa.tensor_copy()` with `.ap()` and `scalar_offset` |
 | `0.3.0+` | `nisa.memset(dst=int_buf, value=2.0)` | `nisa.memset(dst=int_buf, value=2)` — value dtype must match dst dtype |
-| `custom` frontend only | `def kernel(X, *, flag=True):` | `def kernel(X, flag=True):` — no `*` keyword-only separator. **Only under `NKI_COMPILER_FRONTEND=custom`**; the default `standard` frontend accepts keyword-only arguments |
-| `custom` frontend only | identity operators in conditionals (`is` / `is not`) | equality operators `==` / `!=` — e.g. `if x != None:`. **Only under `NKI_COMPILER_FRONTEND=custom`.** On the default `standard` frontend write idiomatic Python: `if x is not None:` |
+| `custom` frontend only (≤ 0.7.0) | `def kernel(X, *, flag=True):` | `def kernel(X, flag=True):` — no `*` keyword-only separator. **Only under `NKI_COMPILER_FRONTEND=custom`, which 0.8.0 removed**; the default `standard` frontend accepts keyword-only arguments |
+| `custom` frontend only (≤ 0.7.0) | identity operators in conditionals (`is` / `is not`) | equality operators `==` / `!=` — e.g. `if x != None:`. **Only under `NKI_COMPILER_FRONTEND=custom`, which 0.8.0 removed.** On the default `standard` frontend write idiomatic Python: `if x is not None:` |
 | `0.3.0+` | list-typed default arguments for kernel collection params | tuple defaults — e.g. `stride=(1, 1)` — use tuples, not lists, for kernel arguments |
 | `0.3.0+` | `num_channels=N` in collectives | Use `channel_ids=[0, 1, ...]` list in `collective_permute_implicit` |
 | `0.3.0+` | `nisa.dma_copy(dst=f4, src=ui16, dge_mode=hwdge)` (mismatched types) | Use `.view()` to match types: `src=src.view(nl.float4_e2m1fn_x4)` |
@@ -94,8 +95,15 @@ mandatory in every current version. Violating ANY is a compilation failure.
 | `0.4.0+` | `import neuronxcc.nki` inside kernels | Now a **compilation error** (was warning). Use `import nki` |
 | `0.4.0+` | `nl.tile_size.total_available_sbuf_size` | Deprecated. Use `nl.tile_size.sbuf_fmax_bytes` (per-partition) or `nl.tile_size.sbuf_size_bytes` (total) |
 | `0.6.0+` (deprecated, still functional) | `nl.affine_range(N)` / `nl.sequential_range(N)` / `nl.static_range(N)` | `range(N)` — all three are deprecated aliases for `range()` with identical behaviour; see loop ranges below |
-| `0.7.0+` | `for i in nl.dynamic_range(reg):` | `nl.fori_loop(lower, upper, body_fun, step=1)` — `dynamic_range` still exists but cannot work on the default `standard` frontend; see structured dynamic loops below |
+| `0.7.0+` | `for i in nl.dynamic_range(reg):` | `nl.fori_loop(lower, upper, body_fun, step=1)` — cannot work on the `standard` frontend (0.7.0 default); **removed from `nki.language` in 0.8.0**; see structured dynamic loops below |
 | `0.7.0+` | bare `while reg:` | `nl.while_loop(init, body_fun)` — same reason; see structured dynamic loops below |
+| `0.8.0+` | `NKI_COMPILER_FRONTEND=custom` | Removed. `standard` is the only frontend (`tracer` is an alias); kernels relying on `custom` must migrate — see frontend selection below |
+| `0.8.0+` (deprecated, warns) | `nisa.register_alloc` / `register_move` / `register_load` / `register_store`, `nisa.VirtualRegister` | `nisa.scalar_load(tile)` → `NkiScalar` (supports arithmetic and comparisons, carries a dtype) — see device scalars below |
+| `0.8.0+` | `nki.baremetal(kernel)` / `@nki.baremetal`, or a hand-rolled per-rank `multiprocessing` / `nki.execute` loop, to run a kernel on hardware from NumPy without a framework | `nki.baremetal` is not part of the `nki` package. Run once with `nki.execute(kernel, *args, **kwargs)` — `kernel` may be a `@nki.jit` kernel **or a plain undecorated function**, so a function another code path decorates runs as-is. Run on several ranks with `nki.multi_rank_execute(kernel, world_size, per_rank_inputs)` (one `(args, kwargs)` pair per rank, one result per rank; on failure it raises `nki.MultiRankExecutionError`, whose `rank_failures` maps rank id → exception). CPU-simulator counterparts: `nki.simulate`, `nki.multi_rank_simulate` |
+| `0.8.0+` | `for i in range(8):` when a structured counted loop that must still be fully unrolled is wanted | `nl.fori_loop(lower, upper, body_fun, step=1, unroll=True)`. `unroll=None` (default) lets the compiler decide; `unroll=False` always emits a real on-device loop (bounds may be runtime values); `unroll=True` always fully unrolls at compile time and fails if a bound is known only at run time. `fori_loop` is not only for runtime bounds |
+| `0.8.0+` | `t[:, None, :]` / `t[..., None]` — `None` (`np.newaxis`) as a tensor index | `t.expand_dim(1)` — a zero-copy view. Indexing with `None` raises `TypeError: None (newaxis) is not supported as a tensor index; use expand_dim() instead`; it is not treated as `...`. For an on-chip tensor `dim` must not be 0 |
+| `0.8.0+` | `nisa.tensor_reduce` on `uint32` `abs_max` / `abs_min` with the engine left to automatic selection | Pass `engine=nisa.engine.gpsimd` explicitly. For matching `int32`/`uint32` SBUF tiles, automatic selection already picks GpSimd (exact, no float32) for `add`, `multiply`, `minimum`, `maximum` on NeuronCore-v3/v4 — but it deliberately **excludes** unsigned `abs_max`/`abs_min`, which fall to the Vector Engine's float32 math and additionally require NeuronCore-v4, so on v3 an omitted engine fails to compile. GpSimd aliases unsigned `abs_max`/`abs_min` to `maximum`/`minimum`. GpSimd also rejects `negate`, PSUM tiles and indirection |
+| `0.8.0+` | `CompileConfig(AddressRotation.AUTO)` — options passed by position | Name every option: `CompileConfig(address_rotation=AddressRotation.AUTO)`; options are keyword-only. Pass enum-typed options as the enum, not a bool. See `SKILL.md` ("Per-Kernel Compile Configuration") |
 | `0.7.0+` | an SPMD launch-grid dimension that differs from the `neuronx-cc` LNC degree | Make them match, or set the kernel LNC degree with `NEURON_LOGICAL_NC_CONFIG` — a mismatch is now the compile error `NCC_EVRF066`; see LNC degree below |
 
 ### tile_size Bytes-Aware Constants (`0.4.0+`)
@@ -180,7 +188,34 @@ for k_idx in range(K):
         )
 ```
 
+### Top-K Selection — Required Pattern
+
+To select the K largest values and their indices, use the dedicated GpSimd instruction
+`nisa.topk(val_dst, idx_dst, src, n, sorted=False)`. Do NOT compose top-K from `nisa.max8`,
+`nisa.nc_find_index8` / `nisa.nc_match_replace8`, sorting, `tensor_reduce`, or repeated argmax:
+`max8` returns only the 8 largest values, and chaining it is not the top-K path.
+
+How `nisa.topk` works (full reference: `/neuron-nki-docs`, `nki.isa.topk` in
+`api-nki-isa-tensor.md`):
+
+- **Each group of 16 partitions is one independent top-K problem.** Within a group the source is
+  read in a snake layout: element `i` sits at partition `i % 16`, free-dim position `i // 16`.
+  `n` is the number of active BF16 elements in one snake. A 128-partition tile holds 8 problems,
+  solved by one instruction. If your problem is per partition rather than per 16-partition
+  group, lay each problem out as its own 16-partition snake before calling `topk`.
+- **K is not a parameter.** It is the per-partition free size of `val_dst`.
+- `src` is BF16 in SBUF; `val_dst` is BF16 `[par_dim, K]`; `idx_dst` is uint32 `[par_dim, K]`,
+  holding indices into the group's own snake (`0..n-1`). The partition dim must be a multiple
+  of 16; `8 <= n < 65536`; `1 <= K <= min(n, 16384)`, and `K <= 8192` with `sorted=True`.
+- Results come back in the same snake layout: result `j` lands at partition `j % 16`, free-dim
+  position `j // 16`. They are in unspecified order unless `sorted=True` (descending).
+
+
 ### Register Instructions — Required Pattern (`0.3.0+`)
+
+> **Deprecated in 0.8.0.** NKI warns on every `register_*` call and on `VirtualRegister`; use
+> `nisa.scalar_load` and an `NkiScalar` instead (see device scalars below). The rule in this section
+> still applies to 0.7.0 kernels, where registers are the only way to drive a `while_loop`.
 
 Register instructions (`register_alloc`, `register_move`, `register_load`, `register_store`) are
 used for **dynamic loop boundaries and while loop conditions** — they control engine sequencer
@@ -207,11 +242,11 @@ need to do with the value, not by which name you happen to recall:
 
 | Need | Use | Why |
 |---|---|---|
-| Arithmetic on the value; address an HBM tensor past 4 GB via `scalar_offset` | `nisa.scalar_load(src)` → `NkiScalar`, written back with `nisa.scalar_store(dst, value)` | Returns a value supporting `+ - * // %` and all six comparisons. Accepts `nl.int32` **or `nl.int64`**, untruncated — the only way to reach past the 4 GB limit of a 32-bit byte offset. **`standard` frontend only** |
-| Bound a dynamic loop; drive a `while` condition | `nisa.register_alloc()` + `nisa.register_load(dst, src)` | A mutable register handle for engine sequencer branching. 32-bit only. Works on both frontends |
+| Arithmetic on the value; address an HBM tensor past 4 GB via `scalar_offset` | `nisa.scalar_load(src)` → `NkiScalar`, written back with `nisa.scalar_store(dst, value)` | Returns a value supporting `+ - * // %` and all six comparisons. Accepts `nl.int32` **or `nl.int64`**, untruncated — the only way to reach past the 4 GB limit of a 32-bit byte offset. Not available under the 0.7.0 `custom` frontend |
+| Bound a dynamic loop; drive a `while` condition | **0.8.0+:** `nisa.scalar_load(src)` → `nl.int32` `NkiScalar`. **0.7.0:** `nisa.register_alloc()` + `nisa.register_load(dst, src)` | 0.8.0 deprecates the register APIs; `fori_loop` bounds and `while_loop` conditions take an `NkiScalar` directly. On 0.7.0 `while_loop` still needs a register |
 
-`scalar_load` returns the scalar; `register_load` fills a register you allocated first. Do not
-substitute `register_load` when the task is to compute with the value — it has no arithmetic and
+`scalar_load` returns the scalar; `register_load` fills a register you allocated first, and is
+deprecated from 0.8.0. Do not substitute `register_load` when the task is to compute with the value — it has no arithmetic and
 no 64-bit form. Invented spellings such as `load_scalar` or `to_scalar` do not exist.
 
 ```python
@@ -256,28 +291,27 @@ retrofit working kernels solely for this.
 
 #### Frontend selection: `custom` vs `standard` {#frontend-selection-custom-vs-standard}
 
-NKI has two frontends, selected by the `NKI_COMPILER_FRONTEND` environment variable:
+`NKI_COMPILER_FRONTEND` selects the frontend:
 
 | Value | What it is | Status |
 |---|---|---|
-| `standard` | ordinary Python — the kernel body is traced by executing it | **the default** since `0.7.0` |
-| `custom` | NKI's own partial evaluator (historically called "the parser") | legacy escape hatch, deprecated |
+| `standard` | ordinary Python — the kernel body is traced by executing it | the default since `0.7.0`; **the only frontend from `0.8.0`** (`tracer` is an alias) |
+| `custom` | NKI's own partial evaluator (historically called "the parser") | 0.7.0 deprecation-window escape hatch; **removed in `0.8.0`** |
 
-Assume `standard` unless the user says otherwise. `custom` exists as a deprecation-window
-escape hatch for kernels not yet migrated; a few rules in the table above are marked as
-applying only to it. (The older boolean `NKI_EXPERIMENTAL_TRACER_FE` is deprecated and only
-consulted when `NKI_COMPILER_FRONTEND` is unset.)
+Write for `standard`. On 0.8.0 there is no escape hatch: a kernel that only compiled under
+`custom` must be migrated, and the rules marked `custom` frontend only (≤ 0.7.0) in the table
+above no longer apply to anything. (The older boolean `NKI_EXPERIMENTAL_TRACER_FE` is
+deprecated and only consulted when `NKI_COMPILER_FRONTEND` is unset.)
 
 #### Structured dynamic loops (`0.7.0+`) — required on the default frontend
 
-Under `standard` the kernel body is real Python, so a **runtime register has no value at
-trace time**. `for i in nl.dynamic_range(...)` and bare `while reg:` therefore cannot drive
-control flow there. `nl.dynamic_range` is still exported from `nki.language` — it is not
-deleted — but it only functions under `NKI_COMPILER_FRONTEND=custom`. Treat both forms as
-unusable and write the structured constructs `nl.fori_loop` / `nl.while_loop` instead; those
-compile on **both** frontends, so migrated code works either way.
+Under `standard` the kernel body is real Python, so a **runtime scalar has no value at trace
+time**. `for i in nl.dynamic_range(...)` and bare `while reg:` therefore cannot drive control
+flow. On 0.7.0 `nl.dynamic_range` is still exported but only works under the `custom` frontend;
+**0.8.0 removes both `nl.dynamic_range` and the `custom` frontend**, so neither form exists any
+more. Write the structured constructs `nl.fori_loop` / `nl.while_loop`.
 
-**DEPRECATED — bare `while reg:` (works only under `NKI_COMPILER_FRONTEND=custom`):**
+**REMOVED — bare `while reg:` (0.7.0 `custom` frontend only; gone in 0.8.0):**
 ```python
 reg = nisa.register_alloc(5)
 cond = nl.ndarray((1, 1), buffer=nl.sbuf, dtype=nl.int32)
@@ -289,8 +323,24 @@ while reg:  # DEPRECATED: a register has no value at trace time on the standard 
     nisa.register_load(dst=reg, src=cond)
 ```
 
-**CORRECT — data-dependent loop with `nl.while_loop(init, body_fun)`:**
-The body returns the next condition register. It is a true while (skips if `init` is zero).
+**CORRECT (0.8.0+) — data-dependent loop with `nl.while_loop(init, body_fun)`:**
+`init` is an `int` or an `nl.int32` `NkiScalar`; the body receives the condition `r` and
+**returns** the next one. It is a true while (skips if `init` is zero).
+```python
+count_sb = nl.ndarray((1, 1), dtype=nl.int32, buffer=nl.sbuf)
+nisa.dma_copy(dst=count_sb, src=count_input)
+count = nisa.scalar_load(count_sb)       # NkiScalar, nl.int32
+
+def body(r):
+    # ... kernel body ...
+    return r - 1                         # next condition (or a comparison, e.g. r > 1)
+
+nl.while_loop(count, body)
+```
+Conditions must be signed 32-bit: `nl.uint32`, 64-bit scalars and Python `bool` are rejected
+(compare an unsigned value with zero, `value != 0`, to get an `nl.int32` condition).
+
+**0.7.0 only** — `while_loop` there takes a register, and the decrement goes through SBUF:
 ```python
 reg = nisa.register_alloc(5)
 cond = nl.ndarray((1, 1), buffer=nl.sbuf, dtype=nl.int32)
@@ -306,20 +356,26 @@ nl.while_loop(reg, body)
 ```
 
 **CORRECT — counted loop with a runtime bound via `nl.fori_loop(lower, upper, body_fun, step=1)`:**
-Replaces `for i in nl.dynamic_range(reg): BODY`. The body receives the iteration value as a
-`VirtualRegister`; read it as a runtime offset via `.ap(scalar_offset=...)` or `nl.ds(offset, size)`.
+Replaces `for i in nl.dynamic_range(reg): BODY`. Bounds are `int`s or `NkiScalar`s (a
+`VirtualRegister` also works, but is deprecated in 0.8.0); an `nl.int64` scalar cannot be a
+bound. The body receives the iteration value `i`; read it as a runtime offset via
+`.ap(scalar_offset=...)` or `nl.ds(offset, size)`.
 ```python
+ub_sb = nl.ndarray((1, 1), dtype=nl.int32, buffer=nl.sbuf)
+nisa.dma_copy(dst=ub_sb, src=ub_input)
+ub = nisa.scalar_load(ub_sb)             # runtime upper bound
+
 def body(i):
     nisa.dma_copy(dst=temp, src=data.ap(scalar_offset=i, indirect_dim=1))
 
-nl.fori_loop(0, reg, body)  # replaces: for i in nl.dynamic_range(reg): ...
+nl.fori_loop(0, ub, body)  # replaces: for i in nl.dynamic_range(ub_reg): ...
 ```
 
 **Rules for structured dynamic loops:**
 - **No loop-carried dependencies.** `fori_loop` follows Pallas semantics; keep cross-iteration
   state (running max/sum, accumulators, counters) in SBUF/HBM and mutate in place.
-- **The loop variable is a frozen register.** No writes to it and no raw Python arithmetic on it;
-  read it as a runtime offset via `.ap(scalar_offset=...)` or `nl.ds(offset, size)`.
+- **The loop variable is passed by value.** Writing to it has no effect on the loop; read it as
+  a runtime offset via `.ap(scalar_offset=...)` or `nl.ds(offset, size)`.
 - **Dynamic loops may not sit inside `nl.no_reorder()` blocks.** Compile-time loops (`range()`, or
   the deprecated `nl.*_range` aliases) are allowed there; `fori_loop` / `while_loop` are not.
 - **Allocate output tensors before the loop.** The body is a separate MLIR region; a tensor made
@@ -415,9 +471,3 @@ A future release flips the default LNC degree to **2** on trn2 and later, includ
 simulator. NKI warns today when the degree is left unspecified. To keep the current
 single-core behaviour across that change, set `NEURON_LOGICAL_NC_CONFIG=1` explicitly rather
 than relying on the default.
-
-### The `custom` frontend will be removed
-
-`NKI_COMPILER_FRONTEND=custom` is a deprecation-window escape hatch. Write kernels that
-compile on `standard` (the default) — notably the structured dynamic loops above — so no
-migration is needed when `custom` goes away.

@@ -68,7 +68,7 @@ NE = os.path.join(os.environ.get("NEURON_PROJECT_ROOT", os.getcwd()),
                   "agent_artifacts/data/gemma4-kvfp8-bs64-4layer/profiles/global")   # the --data-path used at ingest
 sys_d = f"{NE}/gemma4-kvfp8-bs64-4layer@latest"
 
-events = pd.read_parquet(f"{sys_d}/SystemProfileEvents.parquet")
+events = read_table(sys_d, "SystemProfileEvents")   # read_table: SKILL.md Step 2
 nc_exec = events[events['name'] == 'nc_exec_running'].copy()
 nc_exec['model_id'] = nc_exec['extra_attributes_json'].apply(
     lambda x: json.loads(x).get('model_id') if pd.notna(x) else None)
@@ -295,7 +295,7 @@ Expected: 9 ReduceScatter + 9 AllGather + 2 small AllGather + 1 logits AllGather
 ```python
 # Decode NEFF
 d = f"{NE}/gemma4-kvfp8-bs64-4layer_i-0e1d1489ce83f0eff_pid_1834775_nc_0_session_0@latest"
-ccop = pd.read_parquet(f"{d}/CcOp.parquet")
+ccop = read_table(d, "CcOp")
 valid = ccop[ccop['operation'] != 'Invalid'].sort_values('start_ts').reset_index(drop=True)
 print(f"Decode CcOps: {len(valid)}")
 print(valid[['operation', 'input_size', 'output_size']].to_string())
@@ -306,7 +306,7 @@ print(valid[['operation', 'input_size', 'output_size']].to_string())
 ```python
 # Prefill NEFF
 d = f"{NE}/gemma4-kvfp8-bs64-4layer_i-0e1d1489ce83f0eff_pid_1834995_nc_0_session_0@latest"
-ccop = pd.read_parquet(f"{d}/CcOp.parquet")
+ccop = read_table(d, "CcOp")
 valid = ccop[ccop['operation'] != 'Invalid'].sort_values('start_ts').reset_index(drop=True)
 print(f"Prefill CcOps: {len(valid)}")
 print(valid[['operation', 'input_size', 'output_size']].to_string())

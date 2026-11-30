@@ -1,12 +1,8 @@
-<a id="nki-language"></a>
-
 # nki.language
 
 The `nki.language` module provides high-level constructs for writing NKI kernels.
 It includes tensor creation, indexing, type casting, math operations, and loop constructs
 that the NKI compiler translates into efficient hardware instructions.
-
-<a id="nl_creation"></a>
 
 ## Creation operations
 
@@ -20,8 +16,6 @@ that the NKI compiler translates into efficient hardware instructions.
 | [shared_constant](api-nki-language-creation.md#nki-language-shared_constant) | Create a tensor in shared HBM initialized with constant data. |
 | [rand](api-nki-language-creation.md#nki-language-rand) | Create a new tensor of given shape and dtype on the specified buffer, filled with random values. |
 
-<a id="nl_tensor_class"></a>
-
 ## Tensor class
 
 `NkiTensor` is the tensor type returned by the creation operations
@@ -29,12 +23,16 @@ above. Its view methods (`slice`, `select`, `reshape`, `permute`,
 `view`, `ap`, etc.) return new `NkiTensor` views that share the same
 underlying storage, without copying data.
 
-<a id="nl_tiled_grids"></a>
-
 ## Tiled grids
 
-Tiled grids organize an existing tensor into logical tile or block coordinates
-without copying its data.
+Tiled grids organize a tensor into logical tile or block coordinates without
+copying its data. Indexing preserves the grid abstraction; use
+`NkiGrid.data` to produce the exact `NkiTensor` operand consumed
+by an NKI instruction. The series starting with
+nki-tiled-grid-fundamentals covers the programming model,
+remainder handling, runtime indexing, sharding, and stream-buffer examples.
+
+### View and allocation functions
 
 | Symbol | Summary |
 | --- | --- |
@@ -42,14 +40,40 @@ without copying its data.
 | [blocks](api-nki-language-layout.md#nki-language-blocks) | Create a block view over a tensor where each block contains multiple tiles. |
 | [alloc_tiles](api-nki-language-layout.md#nki-language-alloc_tiles) | Allocate independent, uninitialized storage organized as a grid of tiles. |
 | [alloc_blocks](api-nki-language-layout.md#nki-language-alloc_blocks) | Allocate new storage organized as a grid of tile blocks. |
+| [alloc_stream_buffers](api-nki-language-layout.md#nki-language-alloc_stream_buffers) | Allocate reusable on-chip slots while advancing through one view dimension. |
+
+For an allocation that matches an existing tensor or grid, use
+`empty_like`.
+
+### Selection and sharding functions
+
+| Symbol | Summary |
+| --- | --- |
+| [grid_element_offset](api-nki-language-layout.md#nki-language-grid_element_offset) | Interpret one grid key as a source-axis element offset. |
+| [contiguous_indices](api-nki-language-layout.md#nki-language-contiguous_indices) | Return the contiguous coordinate slice owned by one shard. |
+| [interleaved_indices](api-nki-language-layout.md#nki-language-interleaved_indices) | Return the round-robin coordinate slice owned by one shard. |
+
+### Grid classes
+
+Grid and stream objects are created by the functions above rather than by
+calling their constructors.
 
 | Symbol | Summary |
 | --- | --- |
 | [NkiGrid](api-nki-language-layout.md#nki-language-NkiGrid) | Base class for tensor views organized into tiles or blocks. |
+| [NkiStreamBuffers](api-nki-language-layout.md#nki-language-NkiStreamBuffers) | A reusable pool of on-chip slots addressed by logical stream iteration. |
+
+| Symbol | Summary |
+| --- | --- |
 | [NkiTileGrid](api-nki-language-layout.md#nki-language-NkiTileGrid) | A tensor view navigated in tile coordinates. |
 | [NkiBlockGrid](api-nki-language-layout.md#nki-language-NkiBlockGrid) | A tensor view navigated in block coordinates. |
 
-<a id="nl_tensor_ops"></a>
+| Symbol | Summary |
+| --- | --- |
+| [GridElementOffset](api-nki-language-layout.md#nki-language-GridElementOffset) | Mark a grid index expressed in source-element units. |
+
+The `GridIndex` and `GridKey` type aliases describe the accepted
+`NkiGrid.__getitem__` keys.
 
 ## Tensor operations
 
@@ -57,18 +81,26 @@ without copying its data.
 | --- | --- |
 | [load](api-nki-language-creation.md#nki-language-load) | Load a tensor from device memory (HBM) into on-chip memory (SBUF). |
 | [load_transpose2d](api-nki-language-creation.md#nki-language-load_transpose2d) | Load a tensor from device memory (HBM) and 2D-transpose the data before storing into on-chip memory (SBUF). |
-| [store](api-nki-language-creation.md#nki-language-store) | Store into a tensor on device memory (HBM) from on-chip memory (SBUF). |
+| [store](api-nki-language-creation.md#nki-language-store) | Store into a tensor on device memory (HBM) from on-chip memory (SBUF or PSUM). |
 | [copy](api-nki-language-operators.md#nki-language-copy) | Op specifier for copy. |
 | [matmul](api-nki-language-misc.md#nki-language-matmul) | x @ y matrix multiplication of x and y. |
 | [transpose](api-nki-language-misc.md#nki-language-transpose) | Transposes a 2D tile between its partition and free dimension. |
 
-<a id="nl_operators"></a>
-
 ## Operators
 
-<a id="nl_math"></a>
-
 ## Math operations
+
+A binary math operation such as `add` or `multiply` lowers to
+`nki.isa.tensor_scalar` when one operand is a scalar or a `(P, 1)` tile, and to
+`nki.isa.tensor_tensor` when both operands are tiles of the same shape. The
+constraints of the chosen instruction apply:
+
+- On the `tensor_scalar` path, a tile operand must be float32 with shape `(P, 1)`,
+  where `P` is the partition count of the other operand.
+- The `tensor_scalar` path does not support `divide`, `mod` or `fmod`.
+- Neither path divides float tiles. Multiply by `reciprocal` instead. The result
+  can differ from exact division: the reciprocal is approximate (see
+  [Supported Activation Functions by NKI ISA](nki.api.shared.md#supported-activation-functions-for-nki-isa)), and the multiply rounds again.
 
 | Symbol | Summary |
 | --- | --- |
@@ -81,6 +113,7 @@ without copying its data.
 | [cos](api-nki-language-operators.md#nki-language-cos) | Op specifier for cos. |
 | [exp](api-nki-language-operators.md#nki-language-exp) | Op specifier for exp. |
 | [floor](api-nki-language-operators.md#nki-language-floor) | Op specifier for floor. |
+| [is_finite](api-nki-language-operators.md#nki-language-is_finite) | Op specifier for is_finite. |
 | [log](api-nki-language-operators.md#nki-language-log) | Op specifier for log. |
 | [maximum](api-nki-language-operators.md#nki-language-maximum) | Op specifier for maximum. |
 | [minimum](api-nki-language-operators.md#nki-language-minimum) | Op specifier for minimum. |
@@ -97,8 +130,6 @@ without copying its data.
 | [tan](api-nki-language-operators.md#nki-language-tan) | Op specifier for tan. |
 | [tanh](api-nki-language-operators.md#nki-language-tanh) | Op specifier for tanh. |
 | [trunc](api-nki-language-operators.md#nki-language-trunc) | Op specifier for trunc. |
-
-<a id="nl_activation_and_backpropagation"></a>
 
 ## Activation and Backpropagation functions
 
@@ -120,16 +151,12 @@ without copying its data.
 | [erf](api-nki-language-operators.md#nki-language-erf) | Op specifier for erf. |
 | [erf_dx](api-nki-language-operators.md#nki-language-erf_dx) | Op specifier for erf_dx. |
 
-<a id="nl_normalization_and_regularization"></a>
-
 ## Normalization and Regularization functions
 
 | Symbol | Summary |
 | --- | --- |
 | [dropout](api-nki-language-misc.md#nki-language-dropout) | Randomly zeroes some of the elements of the input tile given a probability rate. |
 | [rms_norm](api-nki-language-misc.md#nki-language-rms_norm) | Apply Root Mean Square Layer Normalization. |
-
-<a id="nl_reduction"></a>
 
 ## Reduction operations
 
@@ -143,8 +170,6 @@ without copying its data.
 | [sum](api-nki-language-misc.md#nki-language-sum) | Sum of elements along the specified axis (or axes) of the input. |
 | [var](api-nki-language-misc.md#nki-language-var) | Variance along the specified axis (or axes) of the input. |
 
-<a id="nl_comparison"></a>
-
 ## Comparison operations
 
 | Symbol | Summary |
@@ -156,8 +181,6 @@ without copying its data.
 | [greater](api-nki-language-operators.md#nki-language-greater) | Op specifier for greater. |
 | [greater_equal](api-nki-language-operators.md#nki-language-greater_equal) | Op specifier for greater_equal. |
 
-<a id="nl_logical"></a>
-
 ## Logical operations
 
 | Symbol | Summary |
@@ -166,8 +189,6 @@ without copying its data.
 | [logical_or](api-nki-language-operators.md#nki-language-logical_or) | Op specifier for logical_or. |
 | [logical_xor](api-nki-language-operators.md#nki-language-logical_xor) | Op specifier for logical_xor. |
 | [logical_not](api-nki-language-operators.md#nki-language-logical_not) | Op specifier for logical_not. |
-
-<a id="nl_bitwise"></a>
 
 ## Bitwise operations
 
@@ -180,8 +201,6 @@ without copying its data.
 | [left_shift](api-nki-language-operators.md#nki-language-left_shift) | Op specifier for left_shift. |
 | [right_shift](api-nki-language-operators.md#nki-language-right_shift) | Op specifier for right_shift. |
 
-<a id="nl_tensor_manipulation_operations"></a>
-
 ## Tensor manipulation operations
 
 | Symbol | Summary |
@@ -190,8 +209,6 @@ without copying its data.
 | [ds](api-nki-language-dims.md#nki-language-ds) | A `size`-element window starting at `start`. |
 | [expand_dims](api-nki-language-misc.md#nki-language-expand_dims) | Expand the shape of a tile. |
 
-<a id="nl_indexing"></a>
-
 ## Indexing operations
 
 | Symbol | Summary |
@@ -199,27 +216,21 @@ without copying its data.
 | [where](api-nki-language-misc.md#nki-language-where) | Return elements chosen from x or y depending on condition. |
 | [gather_flattened](api-nki-language-creation.md#nki-language-gather_flattened) | Gather elements from data tensor using indices after flattening. |
 
-<a id="nl_iterators"></a>
-
 ## Iterators
 
 | Symbol | Summary |
 | --- | --- |
 | [affine_range](api-nki-language-dims.md#nki-language-affine_range) | Create a sequence for fully unrolled loop iteration. |
-| [dynamic_range](api-nki-language-dims.md#nki-language-dynamic_range) | Create a sequence for **dynamic** loop iteration. |
 | [sequential_range](api-nki-language-dims.md#nki-language-sequential_range) | Create a sequence for fully unrolled loop iteration. |
 | [static_range](api-nki-language-dims.md#nki-language-static_range) | Create a sequence for fully unrolled loop iteration. |
-
-<a id="nl_control_flow"></a>
 
 ## Control Flow
 
 | Symbol | Summary |
 | --- | --- |
-| [fori_loop](api-nki-language-dims.md#nki-language-fori_loop) | Structured for loop with dynamic bounds. |
+| [fori_loop](api-nki-language-dims.md#nki-language-fori_loop) | Structured counted loop over `range(lower, upper, step)`. |
+| [if_else](api-nki-language-dims.md#nki-language-if_else) | Run one callback according to a scalar condition. |
 | [while_loop](api-nki-language-dims.md#nki-language-while_loop) | Structured while loop with a register condition. |
-
-<a id="nl_memory_hierarchy"></a>
 
 ## Memory Hierarchy
 
@@ -231,8 +242,6 @@ without copying its data.
 | [private_hbm](api-nki-language-memory.md#nki-language-private_hbm) | HBM - Only visible to each individual kernel instance in the SPMD grid. |
 | [shared_hbm](api-nki-language-memory.md#nki-language-shared_hbm) | Shared HBM - Visible to all kernel instances in the SPMD grid. |
 
-<a id="nl_others"></a>
-
 ## Others
 
 | Symbol | Summary |
@@ -241,8 +250,6 @@ without copying its data.
 | [program_id](api-nki-language-dims.md#nki-language-program_id) | Index of the current SPMD program along the given axis in the launch grid. |
 | [num_programs](api-nki-language-dims.md#nki-language-num_programs) | Number of SPMD programs along the given axes in the launch grid. |
 | [program_ndim](api-nki-language-dims.md#nki-language-program_ndim) | Number of dimensions in the SPMD launch grid. |
-
-<a id="nl_datatypes"></a>
 
 ## Data Types
 
@@ -267,14 +274,10 @@ without copying its data.
 | [float8_e4m3fn_x4](api-nki-language-types.md#nki-language-float8_e4m3fn_x4) | 4x packed float8_e4m3fn elements, custom data type for nki.isa.nc_matmul_mx on NeuronCore-v4. |
 | [float4_e2m1fn_x4](api-nki-language-types.md#nki-language-float4_e2m1fn_x4) | 4x packed float4_e2m1fn elements, custom data type for nki.isa.nc_matmul_mx on NeuronCore-v4. |
 
-<a id="nl_constants"></a>
-
 ## Constants
 
 | [tile_size](api-nki-language-dims.md#nki-language-tile_size) | Hardware tile size constants (pmax, psum_bank_fmax, gemm_stationary_fmax, etc.) |
 | --- | --- |
-
-<a id="nl_operator_constants"></a>
 
 ## Operator Constants
 

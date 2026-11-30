@@ -1,14 +1,10 @@
 # NKI ISA API Common Fields
 
-<a id="nki-dtype"></a>
-
 ## Supported Data Types
 
-[Supported Data Types by NKI](#tbl-dtype) below lists all supported data types by NKI.
+[Supported Data Types by NKI](#supported-data-types) below lists all supported data types by NKI.
 Almost all of the NKI APIs accept a data type field, `dtype`,
 which must be a `nki.language` data type.
-
-<a id="tbl-dtype"></a>
 
 |  | Data Type | Accepted `dtype` Field by NKI APIs |
 | --- | --- | --- |
@@ -18,7 +14,7 @@ which must be a `nki.language` data type.
 |  | 16-bit signed integer | `nki.language.int16` |
 |  | 32-bit unsigned integer | `nki.language.uint32` |
 |  | 32-bit signed integer | `nki.language.int32` |
-| Float | float8_e4m3 (1S,4E,3M) | `nki.language.float8_e4m3` |
+| Float | float8_e4m3 (1S,4E,3M) [^1] | `nki.language.float8_e4m3` |
 |  | float8_e5m2 (1S,5E,2M) | `nki.language.float8_e5m2` |
 |  | float8_e4m3fn (1S,4E,3M) | `nki.language.float8_e4m3fn` |
 |  | float8_e8m0fnu (0S,8E,0M) | `nki.language.float8_e8m0fnu` |
@@ -26,12 +22,10 @@ which must be a `nki.language` data type.
 |  | bfloat16 (1S,8E,7M) | `nki.language.bfloat16` |
 |  | tfloat32 (1S,8E,10M) | `nki.language.tfloat32` |
 |  | float32 (1S,8E,23M) | `nki.language.float32` |
-| Packed | float8_e5m2_x4 | `nki.language.float8_e5m2_x4` |
+| Packed [^2] | float8_e5m2_x4 | `nki.language.float8_e5m2_x4` |
 |  | float8_e4m3fn_x4 | `nki.language.float8_e4m3fn_x4` |
 |  | float4_e2m1fn_x4 | `nki.language.float4_e2m1fn_x4` |
 | Boolean | boolean stored as uint8 | `nki.language.bool_` |
-
-<a id="nki-type-casting"></a>
 
 ## Type Casting
 
@@ -39,6 +33,16 @@ Several NKI ISA operations convert input values through an intermediate `float32
 Whether this conversion occurs generally depends on the specific combination of opcode, source and destination data types, and, in some cases, the selected engine.
 See individual NKI ISA API documentation for details on whether this conversion occurs.
 
+> **Note:**
+>
+> On NeuronCore-v3/v4, `nki.isa.tensor_reduce` with
+> `engine=nki.isa.engine.gpsimd` and matching `int32` or matching
+> `uint32` input/output tiles in SBUF supports `add`, `multiply`,
+> `minimum`, `maximum`, `abs_min`, and `abs_max` without converting
+> values through `float32`. Addition and multiplication wrap modulo
+> `2**32`. See the API reference for signed absolute-value semantics,
+> addressing restrictions, and engine-selection rules.
+>
 ### Integer-to-Integer Conversion Through FP32
 
 The source integer is first converted to `float32`, and the resulting intermediate value is then converted to the destination integer data type.
@@ -71,18 +75,20 @@ saturated to the destination minimum or maximum.
 | `-300.0` | `int8` | `-128` (destination minimum) |
 | `-1.0` | `uint32` | `0` (destination minimum) |
 
-<a id="nki-aluop"></a>
-
 ## Supported Math Operators for NKI ISA
 
-[Supported Math Operators by NKI ISA](#tbl-aluop) below lists all the mathematical operator primitives supported by NKI.
-Many nki.isa APIs (instructions) allow programmable operators through the `op` field.
+[Supported Math Operators by NKI ISA](#supported-math-operators-for-nki-isa) below lists all the mathematical operator primitives supported by NKI.
+Many [nki.isa](nki.isa.md#nki-isa) APIs (instructions) allow programmable operators through the `op` field.
 The supported operators fall into two categories: *bitvec* and *arithmetic*. In general, instructions
 using *bitvec* operators expect integer data types and treat input elements as bit patterns. On the other
-hand, instructions using *arithmetic* operators accept any valid NKI data type and convert input elements
-into float32 before performing the operators.
+hand, Vector and Scalar Engine instructions using *arithmetic* operators
+generally convert input elements into float32 before performing the operators.
+Supported dtypes and engines are instruction-specific. For example,
+`nki.isa.tensor_reduce` supports exact matching `int32`/`uint32`
+arithmetic on GpSimd on NeuronCore-v3/v4. Its API reference describes the
+supported operators, wrapping arithmetic, signed absolute comparisons, and
+engine-selection rules.
 
-<a id="tbl-aluop"></a>
 |  | Operator | `op` | Legal Reduction `op` |
 | --- | --- | --- | --- |
 | Bitvec | Bitwise Not | `nki.language.invert` | N |
@@ -108,60 +114,65 @@ into float32 before performing the operators.
 |  | Logical Or | `nki.language.logical_or` | Y |
 |  | Logical Xor | `nki.language.logical_xor` | Y |
 |  | Power | `nki.language.power` | N |
-|  | Absolute Maximum | `nki.language.abs_max` | N |
-|  | Absolute Minimum | `nki.language.abs_min` | N |
+|  | Absolute Maximum | `nki.language.abs_max` | Y |
+|  | Absolute Minimum | `nki.language.abs_min` | Y |
 | Arithmetic Unary | Absolute | `nki.language.abs` | N |
 |  | Square | `nki.language.square` | N |
 |  | Relu | `nki.language.relu` | N |
 |  | Reverse Square Root | `nki.language.rsqrt` | N |
 |  | Reciprocal | `nki.language.reciprocal` | N |
 
-<a id="nki-act-func"></a>
+Reduction support is instruction-specific; a `Y` does not mean every
+reduction API or engine accepts that operator. In particular, see
+`nki.isa.tensor_reduce` for `abs_min`/`abs_max` dtype, engine, and target rules.
 
 ## Supported Activation Functions for NKI ISA
 
-[Supported Activation Functions by NKI ISA](#tbl-act-func) below lists all the activation functions supported by the
+[Supported Activation Functions by NKI ISA](#supported-activation-functions-for-nki-isa) below lists all the activation functions supported by the
 `nki.isa.activation` and `nki.isa.activate2` APIs, along with the
-valid input range and ULP on each engine that implements them.
+valid input range, ULP, and throughput on each engine that implements them.
 
 On the **Scalar Engine** (default), activation functions are approximated with
 piece-wise polynomials from an on-engine table. If an input falls outside the
 **Scalar Engine Valid Range** listed below, the Scalar Engine will generate
-invalid output results.
+invalid output results. Throughput is the same for all activation functions
+on the Scalar Engine: 1 cycle per element.
 
-On the **GpSIMD Engine** (available on NeuronCore-v4+), activation functions
-are computed accurately over the full FP32 domain.
+On the **GpSIMD Engine** (available on NeuronCore-v3+), activation functions
+are computed accurately over the full FP32 domain. Throughput varies by
+function; the **GpSimdE: Cyc/Elem** column gives approximate cycles per element,
+which can vary with tile size and concurrent activity on the chip.
 
-<a id="tbl-act-func"></a>
-| Function Name | Accepted `op` by activation instructions | ScalarE: Valid Range | ScalarE: ULP | GpSimdE: Valid Range | GpSimdE: ULP |
-| --- | --- | --- | --- | --- | --- |
-| Identity | `nl.copy` | `[-inf, inf]` | `1` | `-` | `-` |
-| Square | `nl.square` | `[-inf, inf]` | `1` | `-` | `-` |
-| Sigmoid | `nl.sigmoid` | `[-inf, inf]` | `40` | `[-inf, inf]` | `3` |
-| Relu | `nl.relu` | `[-inf, inf]` | `1` | `-` | `-` |
-| PReLU | `nl.prelu` | `[-inf, inf]` | `1` | `-` | `-` |
-| Gelu | `nl.gelu` | `[-inf, inf]` | `4` | `-` | `-` |
-| Gelu Derivative | `nl.gelu_dx` | `[-inf, inf]` | `40` | `-` | `-` |
-| Gelu with Tanh Approximation | `nl.gelu_apprx_tanh` | `[-inf, inf]` | `40` | `-` | `-` |
-| Gelu with Sigmoid Approximation | `nl.gelu_apprx_sigmoid` | `[-inf, inf]` | `40` | `-` | `-` |
-| Gelu with Sigmoid Approximation Derivative | `nl.gelu_apprx_sigmoid_dx` | `[-inf, inf]` | `4096` | `-` | `-` |
-| Silu | `nl.silu` | `[-inf, inf]` | `32` | `[-inf, inf]` | `4` |
-| Silu Derivative | `nl.silu_dx` | `[-inf, inf]` | `32` | `-` | `-` |
-| Tanh | `nl.tanh` | `[-inf, inf]` | `4` | `-` | `-` |
-| Softplus | `nl.softplus` | `[-inf, inf]` | `40` | `[-inf, inf]` | `3` |
-| Mish | `nl.mish` | `[-inf, inf]` | `4` | `-` | `-` |
-| Erf | `nl.erf` | `[-inf, inf]` | `4` | `-` | `-` |
-| Erf Derivative | `nl.erf_dx` | `[-inf, inf]` | `400` | `-` | `-` |
-| Exponential | `nl.exp` | `[-inf, inf]` | `400` | `[-inf, inf]` | `1` |
-| Natural Log | `nl.log` | `[2^-64, 2^64]` | `40` | `[-inf, inf]` | `2` |
-| Natural Log (1+x) | `nl.log1p` | `-` | `-` | `[-inf, inf]` | `2` |
-| Sine | `nl.sin` | `[-PI, PI]` | `4` | `-` | `-` |
-| Arctan | `nl.arctan` | `[-PI/2, PI/2]` | `4` | `-` | `-` |
-| Square Root | `nl.sqrt` | `[2^-116, 2^118]` | `65536` | `[-inf, inf]` | `0` |
-| Reverse Square Root | `nl.rsqrt` | `[2^-87, 2^97]` | `40000` | `[-inf, inf]` | `1` |
-| Reciprocal | `nl.reciprocal` | `±[2^-42, 2^42]` | `400` | `-` | `-` |
-| Sign | `nl.sign` | `[-inf, inf]` | `1` | `-` | `-` |
-| Absolute | `nl.abs` | `[-inf, inf]` | `1` | `-` | `-` |
+| Function Name | Accepted `op` by activation instructions | ScalarE: Valid Range | ScalarE: ULP | GpSimdE: Valid Range | GpSimdE: ULP | GpSimdE: Cyc/Elem |
+| --- | --- | --- | --- | --- | --- | --- |
+| Identity | `nl.copy` | `[-inf, inf]` | `1` | `-` | `-` | `-` |
+| Square | `nl.square` | `[-inf, inf]` | `1` | `-` | `-` | `-` |
+| Sigmoid | `nl.sigmoid` | `[-inf, inf]` | `40` | `[-inf, inf]` | `3` | `22` |
+| Relu | `nl.relu` | `[-inf, inf]` | `1` | `-` | `-` | `-` |
+| PReLU | `nl.prelu` | `[-inf, inf]` | `1` | `-` | `-` | `-` |
+| Gelu | `nl.gelu` | `[-inf, inf]` | `4` | `-` | `-` | `-` |
+| Gelu Derivative | `nl.gelu_dx` | `[-inf, inf]` | `40` | `-` | `-` | `-` |
+| Gelu with Tanh Approximation | `nl.gelu_apprx_tanh` | `[-inf, inf]` | `40` | `-` | `-` | `-` |
+| Gelu with Sigmoid Approximation | `nl.gelu_apprx_sigmoid` | `[-inf, inf]` | `40` | `-` | `-` | `-` |
+| Gelu with Sigmoid Approximation Derivative | `nl.gelu_apprx_sigmoid_dx` | `[-inf, inf]` | `4096` | `-` | `-` | `-` |
+| Silu | `nl.silu` | `[-inf, inf]` | `32` | `[-inf, inf]` | `4` | `22` |
+| Silu Derivative | `nl.silu_dx` | `[-inf, inf]` | `32` | `-` | `-` | `-` |
+| Tanh | `nl.tanh` | `[-inf, inf]` | `4` | `-` | `-` | `-` |
+| Softplus | `nl.softplus` | `[-inf, inf]` | `40` | `[-inf, inf]` | `3` | `36` |
+| Mish | `nl.mish` | `[-inf, inf]` | `4` | `-` | `-` | `-` |
+| Erf | `nl.erf` | `[-inf, inf]` | `4` | `-` | `-` | `-` |
+| Erf Derivative | `nl.erf_dx` | `[-inf, inf]` | `400` | `-` | `-` | `-` |
+| Exponential | `nl.exp` | `[-inf, inf]` | `400` | `[-inf, inf]` | `1` | `14` |
+| Natural Log | `nl.log` | `[2^-64, 2^64]` | `40` | `[-inf, inf]` | `2` | `14` |
+| Natural Log (1+x) | `nl.log1p` | `-` | `-` | `[-inf, inf]` | `2` | `19` |
+| Sine | `nl.sin` | `[-PI, PI]` | `4` | `-` | `-` | `-` |
+| Arctan | `nl.arctan` | `[-PI/2, PI/2]` | `4` | `-` | `-` | `-` |
+| Square Root | `nl.sqrt` | `[2^-116, 2^118]` | `65536` | `[-inf, inf]` | `0` | `10` |
+| Reverse Square Root | `nl.rsqrt` | `[2^-87, 2^97]` | `40000` | `[-inf, inf]` | `1` | `5` |
+| Reciprocal | `nl.reciprocal` | `±[2^-42, 2^42)` | `400` | `-` | `-` | `-` |
+| Sign | `nl.sign` | `[-inf, inf]` | `1` | `-` | `-` | `-` |
+| Is Finite | `nl.is_finite` | `All values` | `0` | `-` | `-` | `-` |
+| Absolute | `nl.abs` | `[-inf, inf]` | `1` | `-` | `-` | `-` |
 
 A dash (`-`) means the function is not supported on that engine.
 
@@ -173,9 +184,7 @@ A dash (`-`) means the function is not supported on that engine.
 > `sin` specifically, the Scalar Engine performs **no argument range
 > reduction or clamping**: it evaluates the fitting polynomial directly, so
 > `nki.isa.activation(op=nl.sin)` extrapolates a cubic outside
-> `[-PI, PI]` and `sin(9.0)` returns ~27.65 (not ~0.41). The Python
-> simulator (`nki.simulate`) reproduces this hardware behavior for
-> `sin` only.
+> `[-PI, PI]` and `sin(9.0)` returns ~27.65 (not ~0.41).
 >
 > `nki.language.sin` high-level API applies additional instructions to perform range
 > reduction *before* the activation, so it stays accurate over the full input
@@ -184,7 +193,6 @@ A dash (`-`) means the function is not supported on that engine.
 > instructions when you need correct results for inputs outside `[-PI, PI]`.
 >
 >
-<a id="nki-engine-sel"></a>
 
 ## NKI Engine Selection for Operators Supported on Multiple Engines
 
@@ -221,5 +229,6 @@ their needs. We take reciprocal and reverse square root as two examples and expl
 
 ### Footnotes
 
-S: sign bits, E: exponent bits, M: mantissa bits
-4x packed elements, custom data type for `nki.isa.nc_matmul_mx` and `nki.isa.quantize_mx` on NeuronCore-v4
+[^1]: S: sign bits, E: exponent bits, M: mantissa bits
+
+[^2]: 4x packed elements, custom data type for `nki.isa.nc_matmul_mx` and `nki.isa.quantize_mx` on NeuronCore-v4

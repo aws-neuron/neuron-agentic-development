@@ -1,13 +1,32 @@
 # nki.language — Tiled & Blocked Layouts
 
 > **Module**: nki.language
-> **Functions**: 8
+> **Functions**: 14
 
 ## Overview
 
 Tiled & Blocked Layouts instructions.
 
 ## Functions
+
+### nki.language.GridElementOffset {#nki-language-GridElementOffset}
+
+`nki.language.GridElementOffset()`
+
+**Signature:**
+```python
+language.GridElementOffset
+```
+
+Mark a grid index expressed in source-element units.
+
+**Attributes**
+
+| Name | Description |
+| --- | --- |
+| `offset: int \| NkiTensor \| NkiScalar \| VirtualRegister` |  |
+
+---
 
 ### nki.language.NkiBlockGrid {#nki-language-NkiBlockGrid}
 
@@ -137,6 +156,87 @@ See Also:
 
 ---
 
+### nki.language.NkiStreamBuffers {#nki-language-NkiStreamBuffers}
+
+`nki.language.NkiStreamBuffers()`
+
+**Signature:**
+```python
+language.NkiStreamBuffers
+```
+
+A reusable pool of on-chip slots addressed by logical stream iteration.
+
+Instances are created by `nki.language.alloc_stream_buffers`. The
+factory derives one stream step from its source view, then allocates
+`num_slots` independent SBUF or PSUM work areas with equal physical
+capacity.
+
+`buffers[k]` maps logical iteration `k` to physical slot
+`k % buffers.num_slots`. It returns an `NkiTensor`,
+`NkiTileGrid`, or `NkiBlockGrid` matching the source
+abstraction. When the source ends with a partial tensor, tile region, or
+block region, the final iteration returns a clamped zero-copy view over its
+full-capacity physical slot.
+
+Selecting a slot allocates no storage, moves no data, and emits no
+instruction. Choose enough slots for the intended overlap and write
+operations in their logical order. The compiler enforces memory
+dependencies, including waits before a slot is overwritten.
+
+Indices must be nonnegative compile-time Python integers in the logical
+stream domain. Indices from `nl.fori_loop` are compiled variables and are
+unsupported, even when the loop bounds are constant. Use
+`range(source.shape[dim])` for static iteration over stream slots.
+Fixed indices such as `buffers[0]` can also be used inside compiled loops.
+Runtime indexing, negative indexing, implicit iteration, and sequence length
+are not supported.
+
+Examples:
+
+```python
+import nki
+import nki.isa as nisa
+import nki.language as nl
+
+@nki.jit
+def copy_columns_through_stream_slots(src):
+    tile_shape = (128, 128)
+    src_tiles = nl.tiles(src, tile_shape=tile_shape)
+    dst = nl.ndarray(
+        src.shape, dtype=src.dtype, buffer=nl.shared_hbm
+    )
+    dst_tiles = nl.tiles(dst, tile_shape=tile_shape)
+    buffers = nl.alloc_stream_buffers(
+        src_tiles, buffer=nl.sbuf, dim=1, num_slots=2
+    )
+
+    for j in range(src_tiles.shape[1]):
+        slot = buffers[j]
+        nisa.dma_copy(
+            dst=slot.data,
+            src=src_tiles[:, j].data,
+        )
+        nisa.dma_copy(
+            dst=dst_tiles[:, j].data,
+            src=slot.data,
+        )
+    return dst
+
+```
+
+See Also:
+    `nki.language.alloc_stream_buffers`: Allocate and configure the
+        stream pool.
+
+**Attributes**
+
+| Name | Description |
+| --- | --- |
+| `num_slots` | Return the number of independently allocated physical slots. |
+
+---
+
 ### nki.language.NkiTileGrid {#nki-language-NkiTileGrid}
 
 `nki.language.NkiTileGrid()`
@@ -203,8 +303,6 @@ See Also:
 ### nki.language.alloc_blocks {#nki-language-alloc_blocks}
 
 `nki.language.alloc_blocks(tile_shape, block_shape, element_shape, buffer, dtype, address, name)`
-
-**Engine:** DMA Engine
 
 **Signature:**
 ```python
@@ -290,11 +388,163 @@ See Also:
 
 ---
 
+### nki.language.alloc_stream_buffers {#nki-language-alloc_stream_buffers}
+
+`nki.language.alloc_stream_buffers(view, buffer, dim, num_slots, dtype, transpose_axes, address, name)`
+
+**Signature:**
+```python
+language.alloc_stream_buffers(view, buffer, dim, num_slots=2, dtype=None, transpose_axes=None, address=None, name='')
+```
+
+Allocate reusable on-chip slots while advancing through one view dimension.
+
+Streaming kernels commonly walk a large HBM view while keeping only a few
+work areas on chip. `alloc_stream_buffers` derives the shape of one
+logical step through `view` and allocates `num_slots` independent SBUF
+or PSUM destinations of that capacity.
+
+`dim` identifies the coordinate in `view.shape` that advances between
+stream iterations. Integer-indexing that coordinate while retaining every
+other coordinate defines one step. For a tile grid with `shape == (4, 6)`
+and `dim=1`, each step represents one four-tile column:
+
+```text
+logical iteration       0       1       2       3       4       5
+source view          view[:,0] view[:,1] view[:,2] view[:,3] view[:,4] view[:,5]
+physical slot           0       1       0       1       0       1
+
+num_slots=2
+
+```
+
+Accessing `buffers[k]` selects physical slot `k % num_slots` and
+returns the same abstraction as the logical step: an `NkiTensor`,
+`NkiTileGrid`, or `NkiBlockGrid`.
+
+The kernel author chooses the buffer depth and writes pipeline stages in
+their logical order. The compiler enforces dependencies between operations
+that use the same storage.
+`k` must be a nonnegative compile-time Python integer from a static or
+statically unrolled loop; runtime slot selection is not supported.
+
+Every physical slot has the capacity of the first logical step. If the
+final step is a partial tensor, tile region, or block region,
+`buffers[k]` returns a clamped view over the full-capacity slot.
+
+Creating the pool allocates uninitialized storage.
+`transpose_axes` gives every slot the transpose-destination layout
+described by `nki.language.empty_like`. `address` is the base
+address for the pool: the first slot uses it, and later slots advance
+its free offset by one aligned native backing extent using the same
+units as `nki.language.ndarray`.
+
+- **view** — An `NkiTensor`, `NkiTileGrid`, or
+    `NkiBlockGrid`. One integer step along `dim` defines a slot's
+    logical shape and abstraction type.
+- **buffer** — Destination on-chip `MemoryRegion`. It must be
+    `nl.sbuf` or `nl.psum`.
+- **dim** — Zero-based dimension in `view.shape` to advance for each
+    logical stream iteration. This argument is mandatory.
+- **num_slots** — Positive number of separately allocated physical slots.
+    Defaults to two.
+- **dtype** — Destination dtype for every slot. Defaults to `view.dtype`.
+- **transpose_axes** — Optional rank-specific transpose destination order;
+    see `nki.language.empty_like`.
+- **address** — Optional base manual address
+    `(partition_offset, free_offset)` for the slot pool.
+- **name** — Base tensor name. Nonempty names produce physical slot names
+    suffixed with `_slot_0`, `_slot_1`, and so on.
+**Returns:** An `NkiStreamBuffers` pool with `num_slots` physical
+    allocations and `view.shape[dim]` valid logical indices.
+- **Raises `TypeError`** — if `view` is unsupported, `buffer` is not an NKI
+    `MemoryRegion`, `dim` or `num_slots` is not an exact Python
+    integer, `transpose_axes` is not a tuple, or `address` is malformed.
+- **Raises `ValueError`** — if `buffer` is not SBUF or PSUM, `dim` is outside
+    `view.shape`, `num_slots` is not positive, a later step exceeds the
+    first step's capacity, or the requested allocation or transpose layout
+    is invalid.
+- **Raises `AssertionError`** — if a native allocation fails manual address
+    validation, including PSUM bank alignment.
+
+Examples:
+
+```python
+import nki
+import nki.isa as nisa
+import nki.language as nl
+
+@nki.jit
+def scale_with_three_stage_pipeline(src):
+    # src.shape == (128, num_steps, free_size)
+    num_steps = src.shape[1]
+    assert num_steps >= 2
+
+    buffers = nl.alloc_stream_buffers(
+        src,
+        buffer=nl.sbuf,
+        dim=1,
+        num_slots=3,
+    )
+    dst = nl.ndarray(
+        src.shape, dtype=src.dtype, buffer=nl.shared_hbm
+    )
+
+    # Prologue: prime the load and compute stages.
+    nisa.dma_copy(dst=buffers[0], src=src[:, 0, :])
+    nisa.dma_copy(dst=buffers[1], src=src[:, 1, :])
+    nisa.tensor_scalar(
+        dst=buffers[0],
+        data=buffers[0],
+        op0=nl.multiply,
+        operand0=2.0,
+    )
+
+    # Steady state: load k, compute k - 1, and store k - 2.
+    for k in range(2, num_steps):
+        nisa.dma_copy(
+            dst=buffers[k],
+            src=src[:, k, :],
+        )
+        nisa.tensor_scalar(
+            dst=buffers[k - 1],
+            data=buffers[k - 1],
+            op0=nl.multiply,
+            operand0=2.0,
+        )
+        nisa.dma_copy(
+            dst=dst[:, k - 2, :],
+            src=buffers[k - 2],
+        )
+
+    # Epilogue: finish the final compute and drain both pending stores.
+    nisa.tensor_scalar(
+        dst=buffers[num_steps - 1],
+        data=buffers[num_steps - 1],
+        op0=nl.multiply,
+        operand0=2.0,
+    )
+    nisa.dma_copy(
+        dst=dst[:, num_steps - 2, :],
+        src=buffers[num_steps - 2],
+    )
+    nisa.dma_copy(
+        dst=dst[:, num_steps - 1, :],
+        src=buffers[num_steps - 1],
+    )
+    return dst
+
+```
+
+See Also:
+    `NkiStreamBuffers`: Static slot selection and remainder behavior.
+    `nki.language.empty_like`: Per-slot allocation semantics.
+
+---
+
 ### nki.language.alloc_tiles {#nki-language-alloc_tiles}
 
 `nki.language.alloc_tiles(tile_shape, element_shape, buffer, dtype, address, name)`
-
-**Engine:** DMA Engine
 
 **Signature:**
 ```python
@@ -364,8 +614,6 @@ See Also:
 ### nki.language.blocks {#nki-language-blocks}
 
 `nki.language.blocks(source, tile_shape, block_shape)`
-
-**Engine:** DMA Engine
 
 **Signature:**
 ```python
@@ -519,11 +767,99 @@ See Also:
 
 ---
 
+### nki.language.contiguous_indices {#nki-language-contiguous_indices}
+
+`nki.language.contiguous_indices(extent, shard_id, num_shards)`
+
+**Signature:**
+```python
+language.contiguous_indices(extent, shard_id, num_shards)
+```
+
+Return the contiguous coordinate slice owned by one shard.
+
+The half-open coordinate range `[0, extent)` is partitioned into
+`num_shards` adjacent, nonempty slices. Shard sizes differ by at most one.
+When division has a remainder, lower shard IDs receive one additional
+coordinate.
+
+For `extent=10` and `num_shards=3`, the returned slices are:
+
+```text
+shard 0: slice(0, 4)
+shard 1: slice(4, 7)
+shard 2: slice(7, 10)
+
+```
+
+The result is a built-in `slice`, so it can index an
+`NkiTensor`, `NkiTileGrid`, or `NkiBlockGrid`. Applied
+to a grid, it partitions tile or block coordinates rather than source
+elements. The operation allocates no storage and emits no instruction.
+
+All arguments must be exact compile-time Python integers; booleans and
+integer subclasses are rejected. Under the native tracer,
+`nki.language.program_id` and `nki.language.num_programs`
+satisfy this contract because each logical NeuronCore is traced with
+specialized Python integer values.
+
+- **extent** — Positive number of coordinates to partition.
+- **shard_id** — Zero-based shard identifier in `[0, num_shards)`.
+- **num_shards** — Positive number of shards. It cannot exceed `extent`,
+    because this helper never returns an empty shard.
+**Returns:** A unit-step built-in `slice` selecting this shard's
+    contiguous coordinates.
+- **Raises `TypeError`** — if any argument is not an exact compile-time Python
+    integer.
+- **Raises `ValueError`** — if `extent` or `num_shards` is nonpositive,
+    `num_shards` exceeds `extent`, or `shard_id` is outside its valid
+    range.
+
+Examples:
+
+```python
+import nki
+import nki.isa as nisa
+import nki.language as nl
+
+@nki.jit
+def copy_contiguous_tile_rows(src):
+    tile_shape = (128, 512)
+    dst = nl.ndarray(
+        src.shape, dtype=src.dtype, buffer=nl.shared_hbm
+    )
+    src_tiles = nl.tiles(src, tile_shape=tile_shape)
+    dst_tiles = nl.tiles(dst, tile_shape=tile_shape)
+    rows = nl.contiguous_indices(
+        src_tiles.shape[0],
+        shard_id=nl.program_id(0),
+        num_shards=nl.num_programs(0),
+    )
+    local_src = src_tiles[rows, :]
+    local_dst = dst_tiles[rows, :]
+
+    for i in range(local_src.shape[0]):
+        for j in range(local_src.shape[1]):
+            src_tile = local_src[i, j]
+            tile = nl.empty_like(src_tile, buffer=nl.sbuf)
+            nisa.dma_copy(dst=tile.data, src=src_tile.data)
+            nisa.dma_copy(
+                dst=local_dst[i, j].data,
+                src=tile.data,
+            )
+    return dst
+
+```
+
+See Also:
+    `nki.language.interleaved_indices`: Select round-robin
+        coordinates instead of one adjacent range.
+
+---
+
 ### nki.language.empty_like {#nki-language-empty_like}
 
 `nki.language.empty_like(x, dtype, buffer, name, transpose_axes, address)`
-
-**Engine:** DMA Engine
 
 **Signature:**
 ```python
@@ -572,11 +908,142 @@ See Also:
 
 ---
 
+### nki.language.grid_element_offset {#nki-language-grid_element_offset}
+
+`nki.language.grid_element_offset(offset)`
+
+**Signature:**
+```python
+language.grid_element_offset(offset)
+```
+
+Interpret one grid key as a source-axis element offset.
+
+Ordinary integer keys are coordinates at the current grid level and are
+scaled by `NkiGrid.index_step_elements`. This marker identifies a
+value that is already in source-element units, so it is not scaled again.
+The bracket position chooses the dimension, and the value remains relative
+to the current grid view.
+
+Static offsets must be nonnegative, aligned to the current grid step, and
+within the selected extent. Runtime offsets may be `int32` or `uint32`
+SBUF scalar tensors, scalar register values, or virtual registers; their
+alignment and bounds remain kernel obligations.
+`NkiScalar` offsets may be `int32` or `int64` for HBM grids, but
+must be `int32` for SBUF grids.
+
+- **offset** — Static source-element offset or supported runtime scalar.
+**Returns:** Marker consumed by `NkiGrid.__getitem__`.
+- **Raises `TypeError`** — if the value is a boolean or unsupported runtime value.
+- **Raises `ValueError`** — if a static value is negative or a runtime tensor is not
+    scalar-shaped.
+
+Example:
+
+```python
+src_tiles = nl.tiles(src, tile_shape=(128, 256))
+src_tile = src_tiles[
+    nl.grid_element_offset(offset_sbuf),
+    0,
+]
+```
+
+---
+
+### nki.language.interleaved_indices {#nki-language-interleaved_indices}
+
+`nki.language.interleaved_indices(extent, shard_id, num_shards)`
+
+**Signature:**
+```python
+language.interleaved_indices(extent, shard_id, num_shards)
+```
+
+Return the round-robin coordinate slice owned by one shard.
+
+Shard `shard_id` receives that coordinate followed by every
+`num_shards`-th coordinate below `extent`. Divisibility is not required,
+and shard counts differ by at most one.
+
+For `extent=10` and `num_shards=3`, the returned slices are:
+
+```text
+shard 0: slice(0, 10, 3)  # coordinates 0, 3, 6, 9
+shard 1: slice(1, 10, 3)  # coordinates 1, 4, 7
+shard 2: slice(2, 10, 3)  # coordinates 2, 5, 8
+
+```
+
+The result is a built-in `slice` and can index an
+`NkiTensor`, `NkiTileGrid`, or `NkiBlockGrid`.
+Applied to a grid, it creates a gapped tile or block view.
+`NkiGrid.shape` reports the number of owned cells, while
+`NkiGrid.index_step_elements` includes the round-robin stride.
+Access through `NkiGrid.data` preserves those gaps in the native
+access pattern.
+
+All arguments must be exact compile-time Python integers; booleans and
+integer subclasses are rejected. Native-tracer
+`nki.language.program_id` and `nki.language.num_programs`
+values satisfy this requirement.
+
+- **extent** — Positive number of coordinates to partition.
+- **shard_id** — Zero-based shard identifier in `[0, num_shards)`.
+- **num_shards** — Positive round-robin stride. It cannot exceed `extent`
+    because this helper never returns an empty shard.
+**Returns:** A positive-step built-in `slice` selecting this shard's
+    interleaved coordinates.
+- **Raises `TypeError`** — if any argument is not an exact compile-time Python
+    integer.
+- **Raises `ValueError`** — if `extent` or `num_shards` is nonpositive,
+    `num_shards` exceeds `extent`, or `shard_id` is outside its valid
+    range.
+
+Examples:
+
+```python
+import nki
+import nki.isa as nisa
+import nki.language as nl
+
+@nki.jit
+def copy_interleaved_tile_rows(src):
+    tile_shape = (128, 512)
+    dst = nl.ndarray(
+        src.shape, dtype=src.dtype, buffer=nl.shared_hbm
+    )
+    src_tiles = nl.tiles(src, tile_shape=tile_shape)
+    dst_tiles = nl.tiles(dst, tile_shape=tile_shape)
+    rows = nl.interleaved_indices(
+        src_tiles.shape[0],
+        shard_id=nl.program_id(0),
+        num_shards=nl.num_programs(0),
+    )
+    local_src = src_tiles[rows, :]
+    local_dst = dst_tiles[rows, :]
+
+    for i in range(local_src.shape[0]):
+        for j in range(local_src.shape[1]):
+            src_tile = local_src[i, j]
+            tile = nl.empty_like(src_tile, buffer=nl.sbuf)
+            nisa.dma_copy(dst=tile.data, src=src_tile.data)
+            nisa.dma_copy(
+                dst=local_dst[i, j].data,
+                src=tile.data,
+            )
+    return dst
+
+```
+
+See Also:
+    `nki.language.contiguous_indices`: Select one adjacent coordinate
+        range per shard.
+
+---
+
 ### nki.language.tiles {#nki-language-tiles}
 
 `nki.language.tiles(source, tile_shape)`
-
-**Engine:** DMA Engine
 
 **Signature:**
 ```python

@@ -66,10 +66,10 @@ The output `dst` tile must be in SBUF. The input `on_true_tile` must also be in 
 **Data types.**
 
 The input `on_true_tile` and output `dst` tile can be any valid NKI data type
-(see [Supported Data Types](nki.api.shared.md#nki-dtype) for more information). If the data type of `on_true_tile` differs from
+(see [Supported Data Types](nki.api.shared.md#supported-data-types) for more information). If the data type of `on_true_tile` differs from
 that of `dst`, the input elements in `on_true_tile`, if selected, are first cast to FP32
 before converting to the output data type in `dst`.
-See nki-type-casting for more information about type casting behavior.
+See [Type Casting](nki.api.shared.md#type-casting) for more information about type casting behavior.
 The `on_false_value` must be float32, regardless of the input/output tile data types.
 
 **Layout.**
@@ -145,7 +145,7 @@ The output `dst` tile must be in SBUF.
 **Data types.**
 
 The generated values are computed in 32-bit integer arithmetic. The GpSimd Engine can cast
-these integer results to any valid NKI data type (see [Supported Data Types](nki.api.shared.md#nki-dtype) for more information)
+these integer results to any valid NKI data type (see [Supported Data Types](nki.api.shared.md#supported-data-types) for more information)
 before writing to the output tile. The output data type is determined by the `dst` tile's
 data type.
 
@@ -201,11 +201,11 @@ which uses GpSimd Engine to perform local data movement within SBUF, without usi
 **Memory types.**
 
 All input and output tiles (`data`, `indices`, and `dst`) must be in SBUF.
-GpSimd Engine cannot access PSUM (see [NeuronCore-v2 Compute Engines](../../architecture/trainium_inferentia2_arch.md#arch-sec-neuron-core-engines) for details).
+GpSimd Engine cannot access PSUM (see [NeuronCore-v2 Compute Engines](../../architecture/trainium_inferentia2_arch.md#neuroncore-v2-compute-engines) for details).
 
 **Data types.**
 
-The input `data` tile can be any valid NKI data type (see [Supported Data Types](nki.api.shared.md#nki-dtype) for more information).
+The input `data` tile can be any valid NKI data type (see [Supported Data Types](nki.api.shared.md#supported-data-types) for more information).
 The output `dst` tile must have the same data type as `data`.
 The `indices` tile must be uint32.
 

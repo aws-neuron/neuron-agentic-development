@@ -1,0 +1,80 @@
+{
+ "backward": {
+  "phase1_block_configs": {
+   "512": {
+    "TILES_IN_BLOCK_K": 1,
+    "TILES_IN_BLOCK_M": 4,
+    "TILES_IN_BLOCK_N": 1,
+    "TILES_IN_LOAD_M": 4,
+    "TILES_IN_LOAD_N": 1,
+    "tile_k": 512,
+    "tile_m": 128,
+    "tile_n": 512
+   }
+  },
+  "phase2_block_configs": {
+   "512": {
+    "TILES_IN_BLOCK_K": 6,
+    "TILES_IN_BLOCK_M": 4,
+    "TILES_IN_BLOCK_N": 3,
+    "TILES_IN_LOAD_M": 4,
+    "TILES_IN_LOAD_N": 1,
+    "tile_k": 512,
+    "tile_m": 128,
+    "tile_n": 512
+   }
+  },
+  "phase3_block_configs": {
+   "512": {
+    "TILES_IN_BLOCK_K": 1,
+    "TILES_IN_BLOCK_M": 12,
+    "TILES_IN_BLOCK_N": 2,
+    "TILES_IN_LOAD_M": 6,
+    "TILES_IN_LOAD_N": 2,
+    "tile_k": 512,
+    "tile_m": 128,
+    "tile_n": 512
+   }
+  },
+  "phase4_block_configs": {
+   "512": {
+    "TILES_IN_BLOCK_K": 1,
+    "TILES_IN_BLOCK_M": 12,
+    "TILES_IN_BLOCK_N": 1,
+    "TILES_IN_LOAD_M": 6,
+    "TILES_IN_LOAD_N": 1,
+    "strided_copy_swizzle_1x32_ratio": 0.5,
+    "tile_k": 512,
+    "tile_m": 128,
+    "tile_n": 512
+   }
+  }
+ },
+ "forward": {
+  "down_block_configs": {
+   "512": {
+    "TILES_IN_BLOCK_K": 3,
+    "TILES_IN_BLOCK_M": 4,
+    "TILES_IN_BLOCK_N": 23,
+    "TILES_IN_LOAD_M": 4,
+    "TILES_IN_LOAD_N": 1,
+    "tile_k": 512,
+    "tile_m": 128,
+    "tile_n": 128
+   }
+  },
+  "gate_up_block_configs": {
+   "512": {
+    "TILES_IN_BLOCK_K": 2,
+    "TILES_IN_BLOCK_M": 4,
+    "TILES_IN_BLOCK_N": 12,
+    "TILES_IN_LOAD_M": 1,
+    "TILES_IN_LOAD_N": 6,
+    "psum_copy_in_ratio": 1.0,
+    "tile_k": 512,
+    "tile_m": 128,
+    "tile_n": 128
+   }
+  }
+ }
+}

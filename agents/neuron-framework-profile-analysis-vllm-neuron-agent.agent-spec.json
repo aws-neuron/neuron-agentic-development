@@ -30,14 +30,7 @@
         "execute_bash",
         "todo_list",
         "subagent"
-      ],
-      "toolsSettings": {
-        "crew": {
-          "availableAgents": [
-            "experimental-perfetto-explorer-agent"
-          ]
-        }
-      }
+      ]
     }
   }
 }

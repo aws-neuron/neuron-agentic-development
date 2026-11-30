@@ -690,7 +690,7 @@ Understanding when indices are resolved is critical for correct kernel design.
 | Python variable | Compile | `tensor[0:p_size, 0:f_size]` | Variable from Python scope |
 | `range()` loop var | Compile (unrolled) | `tensor[i*128:(i+1)*128, :]` | Static tiling |
 | `nl.ds()` | Runtime | `tensor[:, nl.ds(offset, size)]` | Dynamic bounds |
-| `nl.fori_loop` / `nl.while_loop` body var | Runtime | Structured on-chip loop | Data-dependent iteration (NKI 0.7.0+; replaces legacy `nl.dynamic_range` / bare `while reg:`) |
+| `nl.fori_loop` / `nl.while_loop` body var | Runtime | Structured on-chip loop | Data-dependent iteration (NKI 0.7.0+; replaces `nl.dynamic_range` / bare `while reg:`, both removed in 0.8.0) |
 
 ### nl.ds() Usage Patterns
 
@@ -783,7 +783,7 @@ def body(i):
     nisa.dma_copy(dst=..., src=...[nl.ds(i*256, 256)], dge_mode=dge_mode.hwdge)
 nl.fori_loop(0, runtime_count, body)
 
-# Legacy (unusable on the default standard frontend):
+# Removed in 0.8.0 (and unusable on 0.7.0's default standard frontend):
 # for i in nl.dynamic_range(runtime_count):
 #     nisa.dma_copy(dst=..., src=...[nl.ds(i*256, 256)], dge_mode=dge_mode.hwdge)
 ```
@@ -794,7 +794,7 @@ nl.fori_loop(0, runtime_count, body)
 |--------------|------------|-------|
 | Compile-time | `range()`, `tensor.shape`, `print()`, slice literals | Loop unrolled, values baked in |
 | Unrolled at compile | `range()` (and the deprecated `nl.*_range` aliases, which are the same function) | Loop body replicated N times |
-| Runtime (on-device) | `nl.fori_loop()`, `nl.while_loop()`, registers | Structured on-chip iteration (replaces legacy `nl.dynamic_range()` / bare `while reg:`) |
+| Runtime (on-device) | `nl.fori_loop()`, `nl.while_loop()`, `NkiScalar` from `nisa.scalar_load` (registers on 0.7.0) | Structured on-chip iteration (replaces `nl.dynamic_range()` / bare `while reg:`, removed in 0.8.0) |
 
 ```python
 # Compile-time: shape known, loop unrolled
@@ -807,11 +807,11 @@ for i in range(num_tiles):  # Parallel iterations
     tile = tensor[:, nl.ds(offset, TILE_SIZE)]
 
 # Runtime: true on-device loop (structured constructs, NKI 0.7.0+)
-def body(i):  # i is a runtime VirtualRegister
+def body(i):  # i is a runtime NkiScalar (a VirtualRegister on 0.7.0)
     tile = tensor[:, nl.ds(i * TILE_SIZE, TILE_SIZE)]
 nl.fori_loop(0, runtime_count, body)
 
-# Legacy (unusable on the default standard frontend): for i in nl.dynamic_range(runtime_count): ...
+# Removed in 0.8.0: for i in nl.dynamic_range(runtime_count): ...
 ```
 
 ## Common Mistakes to Avoid

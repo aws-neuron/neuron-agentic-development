@@ -30,7 +30,7 @@ This document provides a comprehensive hierarchical index of all NKI (Neuron Ker
 
 ### 3.1 Core Concepts
 - [NKI Language Guide](../programming/nki-language-guide.md) - Comprehensive language syntax guide
-- [NKI Compiler Documentation](../programming/nki-compiler.md) - Compiler integration and usage
+- [NKI Compiler Documentation](../deep-dives/nki-compiler.md) - Compiler integration and usage
 - [Memory Hierarchy Overview](../programming/memory-hierarchy-overview.md) - Understanding HBM, SBUF, and PSUM
 - [Tiling Overview](../programming/tiling-overview.md) - Tiling concepts and layout considerations
 - [Data Representation Overview](../programming/data-representation-overview.md) - Data types and representation
@@ -38,7 +38,7 @@ This document provides a comprehensive hierarchical index of all NKI (Neuron Ker
 - [DMA Overview](../programming/nki-dma-overview.md) - Data movement operations
 
 ### 3.2 Advanced Topics
-- [NKI APS](../programming/nki-aps.md) - Advanced programming systems
+- [NKI APS](../deep-dives/nki-aps.md) - Advanced programming systems
 - [Logical NeuronCore (LNC)](../programming/lnc.md) - Logical NeuronCore configurations
 - [Framework Custom Operators](../programming/framework_custom_op.md) - PyTorch and JAX integration
 - [Using Prebuilt Kernels](../programming/tutorial-use-a-prebuilt-kernel.md) - Working with NKI Library kernels
@@ -73,11 +73,17 @@ This document provides a comprehensive hierarchical index of all NKI (Neuron Ker
 #### nki.collectives Module
 - [nki.collectives](../programming/api/api-nki-collectives.md) - Collective communication (all_gather, all_reduce, all_to_all, collective_permute, reduce_scatter, ...)
 
+#### Errors
+- [NKI Errors](../programming/api/api-nki-errors.md) - Exception types raised by NKI APIs (MultiRankExecutionError, NkiValidationError)
+
 #### Shared APIs
 - [nki.api.shared](../programming/api/nki.api.shared.md) - Shared data types and operators
 
 #### NkiTensor
 - [NkiTensor View Methods](../programming/api/api-nki-tensor.md) - Composable tensor view methods (slice, select, permute, reshape, ap, etc.)
+
+#### nki.compiler Module
+- [nki.compiler](../programming/api/api-nki-compiler.md) - Per-kernel compile configuration: CompileConfig options with their types, and the option enums (AddressRotation, Allocation, OptLevel, AllocationMode, SchedulingHeuristic)
 
 #### Tools
 - [NKI Tools](../programming/api/api-nki-tools.md) - Development and debugging tools
@@ -100,13 +106,19 @@ This document provides a comprehensive hierarchical index of all NKI (Neuron Ker
 
 ## 4. Performance Optimization
 
-- [NKI Performance Guide](../optimization/nki_perf_guide.md) - Comprehensive optimization strategies
+- [NKI Performance Guide](../deep-dives/nki_perf_guide.md) - Comprehensive optimization strategies
   - Improving Arithmetic Intensity
   - Optimizing Compute Efficiency
   - Optimizing Data Movement Efficiency
 - [Profiling with Neuron Profile](../optimization/use-neuron-profile.md) - Using neuron-profile tool
-- [Deep Dives Overview](../optimization/deep-dives-overview.md) - In-depth optimization topics
-- [MXFP Matrix Multiplication](../optimization/mxfp-matmul.md) - Microscaling FP matmul optimization
+- [Deep Dives Overview](../deep-dives/index.md) - In-depth optimization topics
+- [MXFP Matrix Multiplication](../deep-dives/mxfp-matmul.md) - Microscaling FP matmul optimization
+- [NKI Loops](../deep-dives/nki-loops.md) - Loop constructs: range, fori_loop, while_loop, unrolling
+- [NKI Scalar Values](../deep-dives/nki-scalar.md) - Device integers via nisa.scalar_load as dynamic offsets and loop bounds
+- [Descriptor Generation Engine (DGE)](../deep-dives/nki-dge.md) - Pre-computed, software (GpSimd) and hardware DMA descriptor generation
+- [DMA Bandwidth Guide](../deep-dives/nki-dma-bandwidth-guide.md) - Maximizing DMA bandwidth with large contiguous payloads
+- [NKI Compile Configuration](../deep-dives/nki-compile-config.md) - Per-kernel CompileConfig options, when to use each and its cost
+- [NKI Tensor Indirection](../deep-dives/nki-tensor-indirection.md) - Gather/scatter on compute instructions with `.indirect()` index views
 - [NKI Versions](../optimization/nki-beta-versions.md) - Version history (Beta 1, Beta 2, GA)
 
 ---
@@ -194,5 +206,5 @@ Individual error code documentation:
 | **Architecture** | [Trainium/Inf2](../architecture/trainium_inferentia2_arch.md), [Trainium2](../architecture/trainium2_arch.md) |
 | **API Reference** | [nki.language](../programming/api/nki.language.md), [nki.isa](../programming/api/nki.isa.md) |
 | **Tutorials** | [Matrix Multiplication](../programming/tutorials/matrix_multiplication.md), [Fused Mamba](../programming/tutorials/fused_mamba.md) |
-| **Performance** | [Performance Guide](../optimization/nki_perf_guide.md), [Profiling](../optimization/use-neuron-profile.md) |
+| **Performance** | [Performance Guide](../deep-dives/nki_perf_guide.md), [Profiling](../optimization/use-neuron-profile.md) |
 | **Debugging** | [Error Codes](../debugging/error-codes-index.md), [FAQ](../reference/nki_faq.md) |

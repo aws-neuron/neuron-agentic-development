@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# Created by Neuron Agentic Development (NAD)
 from .factory import {{CLASS_NAME}}ForCausalLM
 from .config import {{CLASS_NAME}}Config
 from .model import (

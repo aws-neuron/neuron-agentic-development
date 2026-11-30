@@ -128,7 +128,10 @@ workflow:
 9. **A single-replica capture is DP-invariant for kernel attribution; a node aggregate is NOT
    `single-replica × N`.** DP replicas are independent (no cross-replica collectives), so per-op
    device time, engine bounds, the collective pattern, and per-step latency read **identically at
-   every DP degree** — analyze ONE rank of ONE replica (rank 0; all ranks are equivalent) and do
+   every DP degree** — analyze ONE rank of ONE replica (rank 0; within a replica whose
+   collectives stay on one node, ranks are equivalent for compute. Once collectives cross
+   nodes they are **not** equivalent for collective wait, see
+   [references/analysis_multinode.md](references/analysis_multinode.md) §3) and do
    **not** attempt to sum or scale device-time across replicas from the trace to get a node number.
    Conversely, never turn a single-replica per-step device time into node throughput by multiplying
    by the replica count: concurrent replicas contend for shared host CPU, PCIe / host↔device DMA,
@@ -138,6 +141,14 @@ workflow:
    overlapping measurement windows** (rule 3) and the **worst percentile latency across replicas**.
    A projection may bound or motivate the aggregate; it may never certify it. (This restates, for
    analysis, the profiling skill's "profile ONE replica — DP>1 is not a capture input" note.)
+
+10. **A capture is not usable until it is validated as the target graph, complete and warm.**
+    Check `capture.json` `target_neff_matched` (the profiler arms on the next NEFF, whichever
+    it is), then classify executions with `capture_checks.cold_capture_verdict` (it rejects
+    cold and truncated executions, and needs ≥ 2 accepted) before taking any step time. For
+    serve, DI and multi-node captures, follow
+    [references/analysis_multinode.md](references/analysis_multinode.md) (round
+    classification, cross-node skew, gigakernel step and per-layer split).
 
 ## Known dead-ends for collective-bound vllm-neuron models (do NOT re-test — prune at decision time)
 
@@ -172,7 +183,7 @@ chasing per-engine or DMA inefficiencies:
 - Interpretation guide (validated on an 8B embedding model at TP=16: 43% of device time in
   collectives, 0.1% TE/CC overlap): if collectives dominate and overlap is ~0 due to a
   genuine sequence-parallel data dependency, then kernel fusion / DMA-efficiency work has
-  little leverage — the levers are TP degree (expect an interior optimum) or
+  little leverage — the levers are TP degree (sweep the valid TP set) or
   collective-compute overlap (windowed einsum / collective matmul, which may not be
   reachable on the current trn2 compiler path — verify empirically).
 - Remember the isolated-NEFF-replay undercount (§1f): a standalone `neuron-profile` device
@@ -196,7 +207,7 @@ faithfully.
 
 **Depth-dependent (do NOT conclude from a reduced profile):** whole-NEFF `total_time`,
 absolute per-step latency and tok/s, collective TOTAL wall-time and its fraction of the step,
-HBM-capacity / KV-pressure effects, and the interior-optimum TP verdict. Report these only
+HBM-capacity / KV-pressure effects, and the latency-optimal TP verdict. Report these only
 from the full-depth profile.
 
 **Projecting a per-step time to full depth (two-point linear fit).** Capture at two reduced
@@ -240,75 +251,66 @@ Ingestion reads a profile from wherever it was captured — `$PROFILE_DIR` / `$S
 After profiling (see `neuron-framework-profiling-vllm-neuron`),
 ingest the artifacts into queryable parquet tables.
 
-### 1.0. Read the manifest first (if present)
+### 1.0. Read the manifest and capture record first (if present)
 
-The profiling skill's isolation recipes (`run_profile_decode.sh`,
-`run_profile_prefill.sh`) emit `$PROFILE_DIR/manifest.json` at end-of-run.
-It resolves the two nested-glob paths (`i-<instance>_pid_<pid>/<timestamp>/`
-on the raw side, NEFF hashes from `trace_info.pb`) so you can jump straight
-to files instead of `find`ing them:
+The profiling skill writes `$PROFILE_DIR/manifest.json` (resolved paths, NEFF hashes,
+workload, `capture_context`) and `capture.json` (file check and target-NEFF match). Its
+bundled driver writes both; for a capture it did not launch (a DI role, a hand-armed
+server), `profile_run.py --validate <run_dir>` writes them
+([profiling skill → Verify the capture](../neuron-framework-profiling-vllm-neuron/SKILL.md#verify-the-capture-before-handing-it-off)).
 
 ```python
 import json
 manifest = json.load(open(f"{PROFILE_DIR}/manifest.json"))
-device_ntff       = manifest["profile"]["device_ntff"]
-system_trace_pb   = manifest["profile"]["system_trace_pb"]
-trace_info_pb     = manifest["profile"]["trace_info_pb"]
-session_dir       = manifest["profile"]["session_dir"]  # for the ingest step below
-neff_dir          = manifest["profile"]["neff_dir"]
-neff_hashes       = manifest["neff_hashes"]             # list[str]
-workload          = manifest["workload"]                # isl, osl, conc, ...
-bench_result_json = manifest["bench_result_json"]       # ground-truth metrics
+session_dir       = manifest["profile"]["session_dir"]  # i-<instance>_pid_<pid>/<timestamp>/
+neff_dir          = manifest["profile"]["neff_dir"]     # nested neffs/<xx>/<yy>/<hash>.neff
+neff_hashes       = manifest["neff_hashes"]             # trace_info.pb hashes (list[str])
+ctx               = manifest.get("capture_context", {}) # profiler config, role, server_round_ms, ...
+workload          = manifest.get("workload")           # isl, osl, conc, ... (driver runs)
+bench_result_json = manifest.get("bench_result_json")  # ground-truth metrics (driver runs)
+capture = json.load(open(f"{PROFILE_DIR}/capture.json"))
+assert capture.get("target_neff_matched") is not False, "wrong graph: re-capture"
 ```
 
-Every path is absolute, so nothing needs to be resolved. `cpu_util_pb` and
-`host_mem_pb` are populated whether or not they contain data (the 0-byte
-caveat is documented in the profiling skill) — check `os.path.getsize` if
-you need to know.
-
-**If manifest.json is absent** (legacy capture, older skill version, or a
-run that died before teardown), fall back to `find`/`ls` as in 1a below.
-The manifest is a shortcut, not a requirement.
+Paths are absolute. `cpu_util_pb` and `host_mem_pb` are populated even when 0 bytes; check
+`os.path.getsize`. Without a manifest (legacy capture, a run that died before teardown),
+write one with `profile_run.py --validate` (1a).
 
 ### 1a. Stage a minimal capture directory
 
-From the profiling output, stage only what's needed for ingestion — system
-traces, NEFFs, and one rank's NTFF per NEFF:
+A serve capture (Method 1) writes one directory per profiling window,
+`output/i-<instance>_pid_<pid>/<timestamp>/`, each with its own `ntrace.pb`,
+`trace_info.pb` and `profile_nc_<k>_session_<N>.ntff` files
+([layout](../neuron-framework-profiling-vllm-neuron/references/serve_profiling.md#output-layout-method-1)).
+Stage the validated window, `manifest.json` `profile.session_dir`, never a guess: its
+system traces, its NTFFs (every profiled core) and the NEFFs from `profile.neff_dir`,
+flattened. Read both from the manifest: for a DI role validated with `--profile-out`, the
+output directory is the server's, not `$PROFILE_DIR/output`.
 
 ```bash
-PROFILE_DIR=$NEURON_PROJECT_ROOT/agent_artifacts/profiles/<run_name>
-FIRST_WORKER=$(find $PROFILE_DIR -mindepth 1 -maxdepth 1 -type d -name "i-*" | sort | head -1)
-SESSION_DIR=$(find $FIRST_WORKER -mindepth 1 -maxdepth 1 -type d)
-
+M=$PROFILE_DIR/manifest.json
+SESSION_DIR=${SESSION_DIR:-$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['profile']['session_dir'])" $M)}
+NEFF_DIR=${NEFF_DIR:-$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['profile']['neff_dir'] or '')" $M)}
 mkdir -p $PROFILE_DIR/capture_minimal
-# System traces
-cp $SESSION_DIR/ntrace.pb $SESSION_DIR/cpu_util.pb $SESSION_DIR/host_mem.pb $SESSION_DIR/trace_info.pb $PROFILE_DIR/capture_minimal/
-# NEFFs
-cp $SESSION_DIR/*.neff $PROFILE_DIR/capture_minimal/
-# One rank's NTFF per NEFF (from capture step)
-for neff_dir in $PROFILE_DIR/capture/*/; do
-    NEFF_ID=$(basename "$neff_dir")
-    mkdir -p $PROFILE_DIR/capture_minimal/$NEFF_ID
-    cp "$neff_dir/profile_rank_0_exec_2.ntff" $PROFILE_DIR/capture_minimal/$NEFF_ID/
-done
+cp $SESSION_DIR/*.pb $SESSION_DIR/profile_nc_*_session_*.ntff $PROFILE_DIR/capture_minimal/
+if [ -n "$NEFF_DIR" ]; then find $NEFF_DIR -name '*.neff' -exec cp {} $PROFILE_DIR/capture_minimal/ \;
+else echo "no neffs/ in this capture: system-only, or pass NEFF_DIR"; fi
 ```
 
-**Output:**
-```
-capture_minimal/
-├── ntrace.pb
-├── cpu_util.pb
-├── host_mem.pb
-├── trace_info.pb
-├── neff_<id_a>_vnc_0.neff
-├── neff_<id_b>_vnc_0.neff
-├── <id_a>/
-│   └── profile_rank_0_exec_2.ntff
-└── <id_b>/
-    └── profile_rank_0_exec_2.ntff
-```
+Without a manifest, run `profile_run.py --validate` first; it picks one window and warns
+when there are several.
+
+A system-only capture has no NTFF and copies no `neffs/`; it still ingests to the system
+profile. A multi-node capture is staged and ingested per node
+([analysis_multinode.md §0](references/analysis_multinode.md#0-ingest)). Method 2
+(standalone `neuron-explorer capture`) layouts are in the profiling skill's
+[offline_capture.md](../neuron-framework-profiling-vllm-neuron/references/offline_capture.md).
 
 ### 1b. Ingest
+
+Prerequisites, RAM, and the two failure modes (an ingest panic and a truncated NTFF) are in
+[analysis_multinode.md §0](references/analysis_multinode.md#0-ingest); they apply to every
+capture, not only multi-node ones.
 
 ```bash
 # --data-path is where the ingested parquet lands. Point it under the project root so the
@@ -324,64 +326,62 @@ neuron-explorer view \
 
 **Output** at `$NE/profiles/global/` (= `$NEURON_PROJECT_ROOT/agent_artifacts/data/<run_name>/profiles/global/`):
 ```
-<run_name>@latest/                              ← system profile
+<run_name>@latest/                                   ← system profile
     ├── SystemProfileEvents.parquet
     ├── SystemProfileMetadata.parquet
     ├── SystemProfileHbmUsage.parquet
     ├── DeviceProfileList.parquet
     └── SchemaFields.parquet
 
-<run_name>_<instance>_pid_<A>_nc_0_session_0@latest/   ← NEFF A device profile
-    ├── Summary.parquet
-    ├── Instruction.parquet
-    ├── DmaPacket.parquet
-    ├── DmaPacketAggregated.parquet
-    ├── ActiveTime.parquet
-    ├── CcOp.parquet
-    ├── CcInstruction.parquet
-    ├── Metadata.parquet
-    ├── TensorInfo.parquet
-    ├── Flow.parquet
-    ├── HbmUsage.parquet
-    ├── NeffHeader.parquet
-    ├── ... (34 tables total)
-
-<run_name>_<instance>_pid_<B>_nc_0_session_0@latest/   ← NEFF B device profile
-    └── ... (same tables)
+<run_name>_<instance>_pid_<N>_nc_<k>_session_0@latest/   ← device profile, one per profiled core
+    ├── Summary.parquet, Metadata.parquet, NeffHeader.parquet, TensorInfo.parquet
+    ├── Instruction.parquet  (or Instruction_0..N.parquet: large tables are sharded)
+    ├── DmaPacket[_N].parquet, DmaPacketAggregated.parquet, Flow[_N].parquet
+    ├── ActiveTime.parquet, CcOp.parquet, CcInstruction.parquet, HbmUsage.parquet
+    └── ... (34 tables total)
 ```
 
-One system profile + one device profile per NEFF (rank 0 only — all ranks are equivalent).
-
-**If ingesting the full capture dir** (all 16 ranks per NEFF instead of `capture_minimal`):
-```
-<run_name>@latest/                                     ← system profile
-<run_name>_<instance>_pid_<A>_nc_0_session_0@latest/   ← NEFF A, rank 0
-<run_name>_<instance>_pid_<A>_nc_1_session_0@latest/   ← NEFF A, rank 1
-...                                                     (×16 ranks)
-<run_name>_<instance>_pid_<B>_nc_0_session_0@latest/   ← NEFF B, rank 0
-...                                                     (×16 ranks)
-Total: 33 (2 NEFFs × 16 ranks + 1 system)
-```
-
-**If ingesting a session worker dir** (Mode B from profiling skill):
-```
-<run_name>@latest/                                     ← system profile
-<run_name>_<instance>_pid_<N>_nc_0_session_0@latest/   ← device profile (full session, all NEFFs)
-Total: 2
-```
+A session device profile holds every NEFF that ran in the window; select the target NEFF's
+executions (Step 2, [analysis_multinode.md §1](references/analysis_multinode.md#1-per-execution-table)).
+Rank 0 stands for every rank's compute in a single-node symmetric TP graph. For collectives
+that cross nodes, ingest rank 0 of each node and compare them
+([analysis_multinode.md §3](references/analysis_multinode.md#3-cross-rank--cross-node-skew-report)).
 
 ### 1c. Verify quality
 
-For best profile quality, ensure these were set during the profiling and capture steps:
-- `NEURON_FRAMEWORK_DEBUG=1` — source attribution in instructions
-- `NEURON_RT_ENABLE_DGE_NOTIFICATIONS=1` — DMA packet data (set during capture)
-- `XLA_IR_DEBUG=1` — IR-level debug info in NEFFs
-- `XLA_HLO_DEBUG=1` — HLO-level debug info in NEFFs
+For DMA-efficiency analysis, `NEURON_RT_ENABLE_DGE_NOTIFICATIONS=1` must have been set
+during capture (DMA packet data).
+
+No compile-time debug flag is needed on the native backend (the default): its NEFF and
+attribution columns are the same with or without `XLA_IR_DEBUG`, `XLA_HLO_DEBUG` and
+`NEURON_FRAMEWORK_DEBUG`. Those three matter only for a NEFF compiled on the torch-xla
+route.
+
+`Instruction.layer` (the framework module path) is empty on any ingest that took
+neuron-explorer's parallel path, which is the default for parquet output: that path does
+not fill `layer` (nor `kernel_instruction_name`). This is an ingest effect, not a missing
+compile flag; the module path is still in the profile, in `FrameworkInstruction`.
+`fill_layer` in Step 2 rebuilds the column from it.
 
 ## Step 2: Load and query parquet
 
+Large tables can be sharded (neuron-explorer 2.33 writes `Instruction_0..N.parquet`,
+`Flow_0..15`, `DmaPacket_0..5`), so `pd.read_parquet(f"{d}/Instruction.parquet")` can fail
+with FileNotFoundError on a valid ingest. Read every table through `read_table`; the
+snippets in `references/` assume it is defined.
+
 ```python
-import pandas as pd, numpy as np, os
+import glob, os, re
+import pandas as pd, numpy as np
+
+def read_table(d, name, **kw):
+    """Table `name` of profile dir `d`: Name.parquet, or its shards Name_0..N.parquet."""
+    paths = glob.glob(f"{d}/{name}.parquet") or sorted(
+        glob.glob(f"{d}/{name}_[0-9]*.parquet"),
+        key=lambda p: int(re.search(r"_(\d+)\.parquet$", p).group(1)))
+    if not paths:
+        raise FileNotFoundError(f"{d}/{name}.parquet (or {name}_N.parquet)")
+    return pd.concat([pd.read_parquet(p, **kw) for p in paths], ignore_index=True)
 
 NE = os.path.join(os.environ.get("NEURON_PROJECT_ROOT", os.getcwd()),
                   "agent_artifacts/data/<run_name>/profiles/global")   # the --data-path used at ingest
@@ -389,15 +389,32 @@ profile = "<run_name>_<instance>_pid_<A>_nc_0_session_0"
 d = f"{NE}/{profile}@latest"
 
 # Core tables
-metadata = pd.read_parquet(f"{d}/Metadata.parquet").iloc[0]
-summary  = pd.read_parquet(f"{d}/Summary.parquet").iloc[0]
-inst     = pd.read_parquet(f"{d}/Instruction.parquet")
-active   = pd.read_parquet(f"{d}/ActiveTime.parquet")
-dma_pkts = pd.read_parquet(f"{d}/DmaPacket.parquet")
-dma_agg  = pd.read_parquet(f"{d}/DmaPacketAggregated.parquet")
-ccop     = pd.read_parquet(f"{d}/CcOp.parquet")
-tensors  = pd.read_parquet(f"{d}/TensorInfo.parquet")
-flow     = pd.read_parquet(f"{d}/Flow.parquet")
+metadata = read_table(d, "Metadata").iloc[0]
+summary  = read_table(d, "Summary").iloc[0]
+inst     = read_table(d, "Instruction")
+active   = read_table(d, "ActiveTime")
+dma_pkts = read_table(d, "DmaPacket")
+dma_agg  = read_table(d, "DmaPacketAggregated")
+ccop     = read_table(d, "CcOp")
+tensors  = read_table(d, "TensorInfo")
+flow     = read_table(d, "Flow")
+
+def fill_layer(inst, d):
+    """Rebuild Instruction.layer when the ingest left it empty (neuron-explorer's parallel
+    path, the parquet default, does not fill it). The framework module path of each
+    instruction is FrameworkInstruction.framework_name, joined on raw_framework_id, e.g.
+    'LlamaModel[model][0]/LlamaDecoderLayer[1][0]/LlamaAttention[self_attn][0]_dot.61'.
+    Instructions without a framework id (about 1/3 on decode) stay empty."""
+    if "layer" in inst and inst.layer.fillna("").astype(str).str.len().gt(0).mean() >= 0.5:
+        return inst                                    # sequential ingest: already filled
+    fi = read_table(d, "FrameworkInstruction", columns=["raw_framework_id", "framework_name"])
+    key = lambda s: pd.to_numeric(s, errors="coerce").astype("Int64")
+    names = fi.assign(k=key(fi.raw_framework_id)).dropna(subset=["k"]) \
+              .drop_duplicates("k").set_index("k").framework_name
+    inst["layer"] = key(inst.raw_framework_id).map(names).fillna("").astype(str)
+    return inst
+
+inst = fill_layer(inst, d)
 ```
 
 ### Key tables
@@ -420,7 +437,7 @@ flow     = pd.read_parquet(f"{d}/Flow.parquet")
 sys_profile = "<run_name>"
 sys_d = f"{NE}/{sys_profile}@latest"
 
-events = pd.read_parquet(f"{sys_d}/SystemProfileEvents.parquet")
+events = read_table(sys_d, "SystemProfileEvents")
 ```
 
 | Table | Contents |
@@ -437,7 +454,7 @@ Systematically analyze a full model's execution on VLLM Neuron.
 ### 0: Identify hardware constants
 
 ```python
-metadata = pd.read_parquet(f"{d}/Metadata.parquet").iloc[0]
+metadata = read_table(d, "Metadata").iloc[0]
 
 # DMA bandwidth
 # dma_ddr_bandwidth: peak for a single NeuronCore (all 16 DMA engines)
@@ -474,6 +491,12 @@ phases and per-step cost before diving into device-level analysis.
 
 Steps: 1a (load/filter), 1b (identify NEFFs), 1c (execution pattern),
 1d (gap stats), 1e (throughput estimate).
+
+For any serve capture, take the step from accepted executions only: cold and truncated
+rounds are rejected per [analysis_multinode.md §2](references/analysis_multinode.md#2-accept-complete-warm-executions).
+For a single multi-layer gigakernel NEFF (one execution = one full decode round), define the
+step per §4 and split per layer per §5 (the `layer` column, else a k-per-layer collective)
+rather than on every collective (Step 3).
 
 See [references/system-trace-queries.md](references/system-trace-queries.md)
 for the detailed queries.
@@ -764,10 +787,11 @@ component's reads; see Step 0 for the LNC bandwidth choice).
 When this skill runs inside a multi-config **optimization sweep**, ingest/analysis must not
 become its own multi-hour gate between the capture and the next stage. The query-hygiene and
 one-rank/bounded-ingest mechanics are covered above; this is the campaign-level framing. Canonical
-playbook: `../experimental-neuron-framework-optimization/references/SWEEP_ACCELERATION.md` (Tiers 2 & 3).
+playbook: `../neuron-framework-optimization/references/SWEEP_ACCELERATION.md` (Tiers 2 & 3).
 
-- **Cheap ingest is the default, not the fallback.** Pin ONE rank, skip warm-up with an iteration
-  delay so the window is decode-only and a handful of steps, ingest to parquet and query specific
+- **Cheap ingest is the default, not the fallback.** Pin ONE rank, arm the window per the
+  profiling skill's arming rules (log-poll on a single node, observed-count `delay >= 1` on
+  multi-node) so it is decode-only and a handful of steps, ingest to parquet and query specific
   tables — never serialize a whole multi-rank trace (it buffers hundreds of GB with zero output
   and can silently yield empty tables). Bound every ingest with a timeout and confirm the output
   grows within ~1 min, or kill and re-capture smaller. When you re-capture smaller, change ONLY

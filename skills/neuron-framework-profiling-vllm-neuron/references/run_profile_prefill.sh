@@ -17,6 +17,7 @@
 #   TP=16 ISL=8192 MAXLEN=10240 SEG=8192
 #   NUM_SEQS_MAX=48 NUM_SEQS_BUCKETS='[1,2,4,8,16,24,32,48]'
 #   NUM_GPU_BLOCKS=<override or unset for auto> MAX_TOP_K=64 PORT=8041
+#   PREFILL_WARMUPS=1  (unprofiled OSL=1 requests sent before /start_profile; 0 = none)
 #
 # OSL, CONC, NPROMPTS are pinned (OSL=1 CONC=1 NPROMPTS=1) — the whole point of
 # this mode is a single-shot prefill dispatch. Do not override.

@@ -1,0 +1,1036 @@
+{
+ "schema": "nad-collectives/1",
+ "platform": "trn3",
+ "lnc": 2,
+ "latency_unit": "microseconds",
+ "statistic": "p50",
+ "size_convention": "nccom-test size(B)",
+ "sizes_bytes": [
+  256,
+  1024,
+  4096,
+  16384,
+  65536,
+  262144,
+  1048576,
+  4194304,
+  16777216,
+  67108864,
+  268435456,
+  1073741824
+ ],
+ "records": [
+  {
+   "operation": "all_reduce",
+   "group_size": 8,
+   "stride": 1,
+   "placement": "contiguous",
+   "concurrent_groups": 8,
+   "statistic": "avg",
+   "latency_us": [
+    null,
+    6.0,
+    null,
+    null,
+    13.0,
+    null,
+    34.0,
+    null,
+    101.0,
+    null,
+    1293.0,
+    null
+   ],
+   "source": {
+    "kind": "perf-bot",
+    "suite": "trn3pds_64r_lnc2_8r_2chip_tp8",
+    "cadence": "nightly",
+    "date": "2026-10-16",
+    "runtime_commit": "not stated in the nightly record",
+    "suite_commit": "NcclLatencyTests@9c723d9 (groups verified)"
+   }
+  },
+  {
+   "operation": "all_reduce",
+   "group_size": 64,
+   "stride": 1,
+   "placement": "contiguous",
+   "concurrent_groups": 1,
+   "latency_us": [
+    7.5,
+    8.4,
+    10.1,
+    13.7,
+    14.6,
+    17.8,
+    26.7,
+    64.3,
+    270.8,
+    456.3,
+    1217.7,
+    4731.4
+   ],
+   "source": {
+    "kind": "perf-bot",
+    "suite": "trn3pds_64r_lnc2_allinc",
+    "cadence": "nightly",
+    "date": "2026-10-16",
+    "runtime_commit": "not stated in the nightly record",
+    "suite_commit": "NcclLatencyTests@9c723d9 (groups verified)"
+   }
+  },
+  {
+   "operation": "all_gather",
+   "group_size": 8,
+   "stride": 1,
+   "placement": "contiguous",
+   "concurrent_groups": 8,
+   "statistic": "avg",
+   "latency_us": [
+    null,
+    4.0,
+    null,
+    null,
+    5.0,
+    null,
+    18.0,
+    null,
+    67.0,
+    null,
+    741.0,
+    null
+   ],
+   "source": {
+    "kind": "perf-bot",
+    "suite": "trn3pds_64r_lnc2_8r_2chip_tp8",
+    "cadence": "nightly",
+    "date": "2026-10-16",
+    "runtime_commit": "not stated in the nightly record",
+    "suite_commit": "NcclLatencyTests@9c723d9 (groups verified)"
+   }
+  },
+  {
+   "operation": "all_gather",
+   "group_size": 64,
+   "stride": 1,
+   "placement": "contiguous",
+   "concurrent_groups": 1,
+   "latency_us": [
+    13.4,
+    6.6,
+    5.4,
+    5.6,
+    6.0,
+    7.8,
+    11.3,
+    24.7,
+    78.1,
+    241.9,
+    629.0,
+    2418.4
+   ],
+   "source": {
+    "kind": "perf-bot",
+    "suite": "trn3pds_64r_lnc2_allinc",
+    "cadence": "nightly",
+    "date": "2026-10-16",
+    "runtime_commit": "not stated in the nightly record",
+    "suite_commit": "NcclLatencyTests@9c723d9 (groups verified)"
+   }
+  },
+  {
+   "operation": "reduce_scatter",
+   "group_size": 8,
+   "stride": 1,
+   "placement": "contiguous",
+   "concurrent_groups": 8,
+   "statistic": "avg",
+   "latency_us": [
+    null,
+    8.0,
+    null,
+    null,
+    9.0,
+    null,
+    17.0,
+    null,
+    66.0,
+    null,
+    759.0,
+    null
+   ],
+   "source": {
+    "kind": "perf-bot",
+    "suite": "trn3pds_64r_lnc2_8r_2chip_tp8",
+    "cadence": "nightly",
+    "date": "2026-10-16",
+    "runtime_commit": "not stated in the nightly record",
+    "suite_commit": "NcclLatencyTests@9c723d9 (groups verified)"
+   }
+  },
+  {
+   "operation": "reduce_scatter",
+   "group_size": 64,
+   "stride": 1,
+   "placement": "contiguous",
+   "concurrent_groups": 1,
+   "latency_us": [
+    10.0,
+    9.6,
+    9.0,
+    9.2,
+    9.6,
+    10.8,
+    16.2,
+    32.9,
+    80.3,
+    253.7,
+    639.7,
+    2443.7
+   ],
+   "source": {
+    "kind": "perf-bot",
+    "suite": "trn3pds_64r_lnc2_allinc",
+    "cadence": "nightly",
+    "date": "2026-10-16",
+    "runtime_commit": "not stated in the nightly record",
+    "suite_commit": "NcclLatencyTests@9c723d9 (groups verified)"
+   }
+  },
+  {
+   "operation": "all_to_all",
+   "group_size": 64,
+   "stride": 1,
+   "placement": "contiguous",
+   "concurrent_groups": 1,
+   "latency_us": [
+    15.7,
+    10.3,
+    9.1,
+    9.2,
+    10.3,
+    15.2,
+    null,
+    null,
+    null,
+    null,
+    null,
+    null
+   ],
+   "source": {
+    "kind": "perf-bot",
+    "suite": "trn3pds_64r_lnc2_allinc",
+    "cadence": "nightly",
+    "date": "2026-10-16",
+    "runtime_commit": "not stated in the nightly record",
+    "suite_commit": "NcclLatencyTests@9c723d9 (groups verified)"
+   }
+  },
+  {
+   "operation": "all_gather",
+   "group_size": 4,
+   "stride": 8,
+   "placement": "one_rank_per_chip",
+   "concurrent_groups": 8,
+   "latency_us": [
+    null,
+    null,
+    null,
+    null,
+    5.169,
+    10.659,
+    31.786,
+    115.898,
+    null,
+    null,
+    null,
+    null
+   ],
+   "source": {
+    "kind": "hand-measured",
+    "tool": "nccom-test (trn3 dev node image plugin-0d81826d)",
+    "host": "trn3-dev1.48xlarge development node",
+    "date": "2026-10-23",
+    "provisional": true,
+    "procedure": "our nccom-test run, not the perf-bot flags",
+    "deviations": [
+     "bf16, 20 iterations after 5 warm-up, no NEFF-internal iterations"
+    ],
+    "replaced_by": "trn3pds_64r_lnc2_w64_g4_s8"
+   }
+  },
+  {
+   "operation": "reduce_scatter",
+   "group_size": 4,
+   "stride": 8,
+   "placement": "one_rank_per_chip",
+   "concurrent_groups": 8,
+   "latency_us": [
+    null,
+    null,
+    null,
+    null,
+    5.342,
+    10.976,
+    33.099,
+    121.385,
+    null,
+    null,
+    null,
+    null
+   ],
+   "source": {
+    "kind": "hand-measured",
+    "tool": "nccom-test (trn3 dev node image plugin-0d81826d)",
+    "host": "trn3-dev1.48xlarge development node",
+    "date": "2026-10-23",
+    "provisional": true,
+    "procedure": "our nccom-test run, not the perf-bot flags",
+    "deviations": [
+     "bf16, 20 iterations after 5 warm-up, no NEFF-internal iterations"
+    ],
+    "replaced_by": "trn3pds_64r_lnc2_w64_g4_s8"
+   }
+  },
+  {
+   "operation": "reduce_scatter",
+   "group_size": 8,
+   "stride": 8,
+   "placement": "one_rank_per_chip",
+   "concurrent_groups": 8,
+   "latency_us": [
+    null,
+    null,
+    null,
+    null,
+    5.096,
+    8.386,
+    23.719,
+    83.115,
+    null,
+    null,
+    null,
+    null
+   ],
+   "source": {
+    "kind": "hand-measured",
+    "tool": "nccom-test (trn3 dev node image plugin-0d81826d)",
+    "host": "trn3-dev1.48xlarge development node",
+    "date": "2026-10-23",
+    "provisional": true,
+    "procedure": "our nccom-test run, not the perf-bot flags",
+    "deviations": [
+     "bf16, 20 iterations after 5 warm-up, no NEFF-internal iterations"
+    ],
+    "replaced_by": "trn3pds_64r_lnc2_w64_g8_s8"
+   }
+  },
+  {
+   "operation": "all_gather",
+   "group_size": 4,
+   "stride": 16,
+   "placement": "one_rank_per_chip",
+   "concurrent_groups": 16,
+   "latency_us": [
+    null,
+    null,
+    null,
+    null,
+    5.502,
+    10.455,
+    31.624,
+    115.917,
+    null,
+    null,
+    null,
+    null
+   ],
+   "source": {
+    "kind": "hand-measured",
+    "tool": "nccom-test (trn3 dev node image plugin-0d81826d)",
+    "host": "trn3-dev1.48xlarge development node",
+    "date": "2026-10-23",
+    "provisional": true,
+    "procedure": "our nccom-test run, not the perf-bot flags",
+    "deviations": [
+     "bf16, 20 iterations after 5 warm-up, no NEFF-internal iterations"
+    ],
+    "replaced_by": "trn3pds_64r_lnc2_w64_g4_s16"
+   }
+  },
+  {
+   "operation": "reduce_scatter",
+   "group_size": 4,
+   "stride": 16,
+   "placement": "one_rank_per_chip",
+   "concurrent_groups": 16,
+   "latency_us": [
+    null,
+    null,
+    null,
+    null,
+    5.451,
+    10.731,
+    32.817,
+    121.16,
+    null,
+    null,
+    null,
+    null
+   ],
+   "source": {
+    "kind": "hand-measured",
+    "tool": "nccom-test (trn3 dev node image plugin-0d81826d)",
+    "host": "trn3-dev1.48xlarge development node",
+    "date": "2026-10-23",
+    "provisional": true,
+    "procedure": "our nccom-test run, not the perf-bot flags",
+    "deviations": [
+     "bf16, 20 iterations after 5 warm-up, no NEFF-internal iterations"
+    ],
+    "replaced_by": "trn3pds_64r_lnc2_w64_g4_s16"
+   }
+  },
+  {
+   "operation": "reduce_scatter",
+   "group_size": 16,
+   "stride": 4,
+   "placement": "one_rank_per_chip",
+   "concurrent_groups": 4,
+   "latency_us": [
+    null,
+    null,
+    null,
+    null,
+    5.376,
+    9.223,
+    24.559,
+    87.84,
+    null,
+    null,
+    null,
+    null
+   ],
+   "source": {
+    "kind": "hand-measured",
+    "tool": "nccom-test (trn3 dev node image plugin-0d81826d)",
+    "host": "trn3-dev1.48xlarge development node",
+    "date": "2026-10-23",
+    "provisional": true,
+    "procedure": "our nccom-test run, not the perf-bot flags",
+    "deviations": [
+     "bf16, 20 iterations after 5 warm-up, no NEFF-internal iterations"
+    ],
+    "replaced_by": "trn3pds_64r_lnc2_fsdp_intranode_1rank_per_chip"
+   }
+  },
+  {
+   "operation": "all_reduce",
+   "group_size": 4,
+   "stride": 1,
+   "placement": "on_chip",
+   "concurrent_groups": 1,
+   "statistic": "avg",
+   "latency_us": [
+    5.57,
+    5.83,
+    5.97,
+    6.27,
+    7.33,
+    9.1,
+    11.6,
+    21.95,
+    182.08,
+    693.62,
+    2741.34,
+    10912.68
+   ],
+   "source": {
+    "kind": "hand-measured",
+    "tool": "nccom-test (trn3 dev node image plugin-0d81826d)",
+    "host": "trn3-dev1.48xlarge development node",
+    "date": "2026-10-21",
+    "provisional": true,
+    "procedure": "our nccom-test run, not the perf-bot flags",
+    "deviations": [
+     "bf16, 20 iterations after 5 warm-up, no NEFF-internal iterations"
+    ],
+    "replaced_by": "trn3pds_4r_lnc2_allinc"
+   }
+  },
+  {
+   "operation": "all_reduce",
+   "group_size": 16,
+   "stride": 1,
+   "placement": "contiguous",
+   "concurrent_groups": 1,
+   "statistic": "avg",
+   "latency_us": [
+    6.33,
+    6.86,
+    7.32,
+    8.74,
+    13.55,
+    16.39,
+    28.29,
+    71.51,
+    134.01,
+    303.75,
+    1142.98,
+    4376.39
+   ],
+   "source": {
+    "kind": "hand-measured",
+    "tool": "nccom-test (trn3 dev node image plugin-0d81826d)",
+    "host": "trn3-dev1.48xlarge development node",
+    "date": "2026-10-21",
+    "provisional": true,
+    "procedure": "our nccom-test run, not the perf-bot flags",
+    "deviations": [
+     "bf16, 20 iterations after 5 warm-up, no NEFF-internal iterations"
+    ],
+    "replaced_by": "trn3pds_16r_lnc2_allinc"
+   }
+  },
+  {
+   "operation": "all_reduce",
+   "group_size": 32,
+   "stride": 1,
+   "placement": "contiguous",
+   "concurrent_groups": 1,
+   "statistic": "avg",
+   "latency_us": [
+    6.58,
+    7.3,
+    8.1,
+    12.81,
+    13.74,
+    16.6,
+    27.51,
+    67.39,
+    217.74,
+    331.74,
+    1179.55,
+    4628.27
+   ],
+   "source": {
+    "kind": "hand-measured",
+    "tool": "nccom-test (trn3 dev node image plugin-0d81826d)",
+    "host": "trn3-dev1.48xlarge development node",
+    "date": "2026-10-21",
+    "provisional": true,
+    "procedure": "our nccom-test run, not the perf-bot flags",
+    "deviations": [
+     "bf16, 20 iterations after 5 warm-up, no NEFF-internal iterations"
+    ],
+    "replaced_by": "trn3pds_32r_lnc2_allinc"
+   }
+  },
+  {
+   "operation": "all_gather",
+   "group_size": 4,
+   "stride": 1,
+   "placement": "on_chip",
+   "concurrent_groups": 1,
+   "statistic": "avg",
+   "latency_us": [
+    4.4,
+    4.43,
+    4.45,
+    4.53,
+    4.66,
+    4.96,
+    6.46,
+    14.48,
+    90.69,
+    326.13,
+    1265.42,
+    5136.36
+   ],
+   "source": {
+    "kind": "hand-measured",
+    "tool": "nccom-test (trn3 dev node image plugin-0d81826d)",
+    "host": "trn3-dev1.48xlarge development node",
+    "date": "2026-10-21",
+    "provisional": true,
+    "procedure": "our nccom-test run, not the perf-bot flags",
+    "deviations": [
+     "bf16, 20 iterations after 5 warm-up, no NEFF-internal iterations"
+    ],
+    "replaced_by": "trn3pds_4r_lnc2_allinc"
+   }
+  },
+  {
+   "operation": "all_gather",
+   "group_size": 16,
+   "stride": 1,
+   "placement": "contiguous",
+   "concurrent_groups": 1,
+   "latency_us": [
+    8.044,
+    7.552,
+    7.587,
+    7.781,
+    8.214,
+    9.544,
+    15.242,
+    38.56,
+    148.352,
+    176.68,
+    627.512,
+    2280.689
+   ],
+   "source": {
+    "kind": "hand-measured",
+    "tool": "nccom-test (trn3 dev node image plugin-0d81826d)",
+    "host": "trn3-dev1.48xlarge development node",
+    "date": "2026-10-23",
+    "provisional": true,
+    "procedure": "our nccom-test run, not the perf-bot flags",
+    "deviations": [
+     "bf16, 20 iterations after 5 warm-up, no NEFF-internal iterations"
+    ],
+    "replaced_by": "trn3pds_16r_lnc2_allinc"
+   }
+  },
+  {
+   "operation": "all_gather",
+   "group_size": 32,
+   "stride": 1,
+   "placement": "contiguous",
+   "concurrent_groups": 1,
+   "statistic": "avg",
+   "latency_us": [
+    10.46,
+    8.29,
+    8.32,
+    8.47,
+    8.78,
+    10.09,
+    15.87,
+    35.57,
+    121.96,
+    188.67,
+    626.89,
+    2391.38
+   ],
+   "source": {
+    "kind": "hand-measured",
+    "tool": "nccom-test (trn3 dev node image plugin-0d81826d)",
+    "host": "trn3-dev1.48xlarge development node",
+    "date": "2026-10-21",
+    "provisional": true,
+    "procedure": "our nccom-test run, not the perf-bot flags",
+    "deviations": [
+     "bf16, 20 iterations after 5 warm-up, no NEFF-internal iterations"
+    ],
+    "replaced_by": "trn3pds_32r_lnc2_allinc"
+   }
+  },
+  {
+   "operation": "reduce_scatter",
+   "group_size": 4,
+   "stride": 1,
+   "placement": "on_chip",
+   "concurrent_groups": 1,
+   "latency_us": [
+    5.73,
+    5.845,
+    6.335,
+    6.37,
+    6.401,
+    6.65,
+    7.946,
+    13.008,
+    30.382,
+    100.424,
+    379.911,
+    null
+   ],
+   "source": {
+    "kind": "hand-measured",
+    "tool": "nccom-test (trn3 dev node image plugin-0d81826d)",
+    "host": "trn3-dev1.48xlarge development node",
+    "date": "2026-10-23",
+    "provisional": true,
+    "procedure": "our nccom-test run, not the perf-bot flags",
+    "deviations": [
+     "bf16, 20 iterations after 5 warm-up, no NEFF-internal iterations",
+     "1 GB point withdrawn: 18.2x the 256 MB point, where every other record steps about 4x; re-measure pending"
+    ],
+    "replaced_by": "trn3pds_4r_lnc2_allinc"
+   }
+  },
+  {
+   "operation": "reduce_scatter",
+   "group_size": 16,
+   "stride": 1,
+   "placement": "contiguous",
+   "concurrent_groups": 1,
+   "latency_us": [
+    7.741,
+    7.941,
+    8.064,
+    8.481,
+    8.902,
+    10.33,
+    15.647,
+    36.38,
+    120.863,
+    174.965,
+    618.759,
+    2439.681
+   ],
+   "source": {
+    "kind": "hand-measured",
+    "tool": "nccom-test (trn3 dev node image plugin-0d81826d)",
+    "host": "trn3-dev1.48xlarge development node",
+    "date": "2026-10-23",
+    "provisional": true,
+    "procedure": "our nccom-test run, not the perf-bot flags",
+    "deviations": [
+     "bf16, 20 iterations after 5 warm-up, no NEFF-internal iterations"
+    ],
+    "replaced_by": "trn3pds_16r_lnc2_allinc"
+   }
+  },
+  {
+   "operation": "reduce_scatter",
+   "group_size": 32,
+   "stride": 1,
+   "placement": "contiguous",
+   "concurrent_groups": 1,
+   "latency_us": [
+    8.416,
+    7.838,
+    8.463,
+    8.502,
+    9.14,
+    10.306,
+    15.968,
+    36.419,
+    119.1,
+    190.056,
+    625.209,
+    2440.347
+   ],
+   "source": {
+    "kind": "hand-measured",
+    "tool": "nccom-test (trn3 dev node image plugin-0d81826d)",
+    "host": "trn3-dev1.48xlarge development node",
+    "date": "2026-10-23",
+    "provisional": true,
+    "procedure": "our nccom-test run, not the perf-bot flags",
+    "deviations": [
+     "bf16, 20 iterations after 5 warm-up, no NEFF-internal iterations"
+    ],
+    "replaced_by": "trn3pds_32r_lnc2_allinc"
+   }
+  },
+  {
+   "operation": "all_to_all",
+   "group_size": 4,
+   "stride": 1,
+   "placement": "on_chip",
+   "concurrent_groups": 1,
+   "latency_us": [
+    4.291,
+    4.309,
+    4.511,
+    4.554,
+    4.564,
+    5.153,
+    6.375,
+    14.005,
+    47.585,
+    170.484,
+    683.305,
+    2722.907
+   ],
+   "source": {
+    "kind": "hand-measured",
+    "tool": "nccom-test (trn3 dev node image plugin-0d81826d)",
+    "host": "trn3-dev1.48xlarge development node",
+    "date": "2026-10-23",
+    "provisional": true,
+    "procedure": "our nccom-test run, not the perf-bot flags",
+    "deviations": [
+     "bf16, 20 iterations after 5 warm-up, no NEFF-internal iterations"
+    ],
+    "replaced_by": "trn3pds_4r_lnc2_allinc"
+   }
+  },
+  {
+   "operation": "all_to_all",
+   "group_size": 16,
+   "stride": 1,
+   "placement": "contiguous",
+   "concurrent_groups": 1,
+   "latency_us": [
+    7.899,
+    7.613,
+    7.64,
+    7.972,
+    8.785,
+    11.606,
+    22.984,
+    71.487,
+    281.487,
+    1121.734,
+    4485.64,
+    17937.658
+   ],
+   "source": {
+    "kind": "hand-measured",
+    "tool": "nccom-test (trn3 dev node image plugin-0d81826d)",
+    "host": "trn3-dev1.48xlarge development node",
+    "date": "2026-10-23",
+    "provisional": true,
+    "procedure": "our nccom-test run, not the perf-bot flags",
+    "deviations": [
+     "bf16, 20 iterations after 5 warm-up, no NEFF-internal iterations"
+    ],
+    "replaced_by": "trn3pds_16r_lnc2_allinc"
+   }
+  },
+  {
+   "operation": "all_to_all",
+   "group_size": 32,
+   "stride": 1,
+   "placement": "contiguous",
+   "concurrent_groups": 1,
+   "statistic": "avg",
+   "latency_us": [
+    10.75,
+    8.5,
+    8.53,
+    8.73,
+    9.34,
+    13.73,
+    33.45,
+    111.97,
+    436.84,
+    1735.93,
+    7319.55,
+    28992.77
+   ],
+   "source": {
+    "kind": "hand-measured",
+    "tool": "nccom-test (trn3 dev node image plugin-0d81826d)",
+    "host": "trn3-dev1.48xlarge development node",
+    "date": "2026-10-21",
+    "provisional": true,
+    "procedure": "our nccom-test run, not the perf-bot flags",
+    "deviations": [
+     "bf16, 20 iterations after 5 warm-up, no NEFF-internal iterations"
+    ],
+    "replaced_by": "trn3pds_32r_lnc2_allinc"
+   }
+  },
+  {
+   "operation": "all_to_all_v",
+   "group_size": 32,
+   "stride": 1,
+   "placement": "contiguous",
+   "concurrent_groups": 1,
+   "latency_us": [
+    null,
+    null,
+    null,
+    null,
+    44.58,
+    46.97,
+    70.802,
+    181.513,
+    null,
+    null,
+    null,
+    null
+   ],
+   "source": {
+    "kind": "hand-measured",
+    "tool": "nccom-test (trn3 dev node image plugin-0d81826d)",
+    "host": "trn3-dev1.48xlarge development node",
+    "date": "2026-10-23",
+    "provisional": true,
+    "procedure": "our nccom-test run, not the perf-bot flags",
+    "deviations": [
+     "bf16, 20 iterations after 5 warm-up, no NEFF-internal iterations"
+    ]
+   }
+  },
+  {
+   "operation": "all_gather",
+   "group_size": 16,
+   "stride": 4,
+   "placement": "one_rank_per_chip",
+   "concurrent_groups": 4,
+   "latency_us": [
+    8.7,
+    7.8,
+    7.8,
+    8.2,
+    8.5,
+    10.8,
+    18.3,
+    47.4,
+    141.1,
+    507.9,
+    1838.3,
+    7219.5
+   ],
+   "p99_us": [
+    10.7,
+    10.0,
+    9.7,
+    10.5,
+    10.5,
+    14.0,
+    29.4,
+    67.6,
+    180.6,
+    538.6,
+    2089.9,
+    8255.3
+   ],
+   "source": {
+    "kind": "perf-bot",
+    "suite": "trn3pds_64r_lnc2_fsdp_intranode_1rank_per_chip",
+    "cadence": "nightly",
+    "date": "2026-10-31",
+    "runtime_commit": "kaena-runtime/develop@6542751424",
+    "suite_commit": "not stated in the pull"
+   }
+  },
+  {
+   "operation": "all_to_all_v",
+   "group_size": 16,
+   "stride": 4,
+   "placement": "one_rank_per_chip",
+   "concurrent_groups": 4,
+   "latency_us": [
+    33.4,
+    32.6,
+    34.7,
+    34.3,
+    34.7,
+    40.0,
+    59.3,
+    119.1,
+    null,
+    null,
+    null,
+    null
+   ],
+   "p99_us": [
+    45.2,
+    42.1,
+    42.6,
+    42.5,
+    45.2,
+    52.5,
+    104.6,
+    227.5,
+    null,
+    null,
+    null,
+    null
+   ],
+   "source": {
+    "kind": "perf-bot",
+    "suite": "trn3pds_64r_lnc2_crg",
+    "cadence": "nightly",
+    "date": "2026-11-01",
+    "runtime_commit": "kaena-runtime/develop@6542891641",
+    "suite_commit": "not stated in the pull"
+   }
+  },
+  {
+   "operation": "all_to_all_v",
+   "group_size": 64,
+   "stride": 1,
+   "placement": "contiguous",
+   "concurrent_groups": 1,
+   "latency_us": [
+    60.0,
+    56.2,
+    55.5,
+    55.8,
+    56.0,
+    58.5,
+    71.2,
+    121.4,
+    333.2,
+    1209.9,
+    4716.5,
+    18742.3
+   ],
+   "p99_us": [
+    63.0,
+    59.0,
+    58.4,
+    58.6,
+    59.0,
+    61.5,
+    74.1,
+    124.1,
+    336.5,
+    1213.4,
+    4719.7,
+    18746.2
+   ],
+   "source": {
+    "kind": "perf-bot",
+    "suite": "trn3pds_64r_lnc2_allinc",
+    "cadence": "nightly",
+    "date": "2026-10-31",
+    "runtime_commit": "kaena-runtime/develop@6542751424",
+    "suite_commit": "not stated in the pull"
+   }
+  },
+  {
+   "operation": "all_gather",
+   "group_size": 8,
+   "stride": 8,
+   "placement": "one_rank_per_chip",
+   "concurrent_groups": 8,
+   "statistic": "avg",
+   "latency_us": [
+    5.2,
+    5.2,
+    5.3,
+    5.4,
+    5.9,
+    8.1,
+    19.6,
+    69.7,
+    285.5,
+    1145.7,
+    4772.9,
+    18461.1
+   ],
+   "p99_us": [
+    6.9,
+    6.9,
+    7.0,
+    7.2,
+    7.8,
+    11.1,
+    25.1,
+    81.3,
+    305.8,
+    1211.2,
+    4799.9,
+    19279.1
+   ],
+   "source": {
+    "kind": "perf-bot",
+    "suite": "trn3pds_64r_1n_lnc2_w64_g8_s8_allg (perf-bot once-off run, cached as manual_trn3pds_64r_1n_lnc2_w64_g8_s8_allg)",
+    "cadence": "once-off",
+    "date": "2026-11-02",
+    "runtime_commit": "kaena-runtime/develop@6543312309",
+    "suite_commit": "not stated in the pull (once-off perf-bot run, offered to NCTI-35 for the nightly)"
+   }
+  }
+ ]
+}

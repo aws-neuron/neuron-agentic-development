@@ -4,8 +4,6 @@ The `nki.isa` module exposes low-level ISA instructions for compute, data moveme
 These APIs map to individual Tensor Engine, Vector Engine, Scalar Engine, and DMA Engine operations,
 giving you fine-grained control over the underlying hardware capabilities.
 
-<a id="nki-isa"></a>
-
 ## NKI ISA
 
 | Symbol | Summary |
@@ -13,10 +11,10 @@ giving you fine-grained control over the underlying hardware capabilities.
 | [nc_matmul](api-nki-isa-tensor.md#nki-isa-nc_matmul) | Compute `dst = stationary.T @ moving` matrix multiplication using Tensor Engine. |
 | [nc_matmul_mx](api-nki-isa-tensor.md#nki-isa-nc_matmul_mx) | Compute matrix multiplication of MXFP8/MXFP4 quantized matrices with integrated dequantization using Tensor Engine. |
 | [nc_transpose](api-nki-isa-memory.md#nki-isa-nc_transpose) | Perform a 2D transpose between the partition axis and the free axis of input `data` using Tensor or Vector Engine. |
-| [activation](api-nki-isa-scalar.md#nki-isa-activation) | Apply an activation function on every element of the input tile using Scalar Engine or GpSIMD Engine (on NeuronCore-v4+), with an optional scale/bias operation before the activation and an optional reduction operation after the activation in the same instruction (on Scalar Engine). |
+| [activation](api-nki-isa-scalar.md#nki-isa-activation) | Apply an activation function on every element of the input tile using Scalar Engine or GpSIMD Engine (on NeuronCore-v3+), with an optional scale/bias operation before the activation and an optional reduction operation after the activation in the same instruction (on Scalar Engine). |
 | [activation_reduce](api-nki-isa-scalar.md#nki-isa-activation_reduce) | Perform the same computation as `nisa.activation` and also a reduction along the free dimension of the `nisa.activation` result using Scalar Engine. |
 | [activate2](api-nki-isa-scalar.md#nki-isa-activate2) | Perform tensor activation with configurable tensor-scalar operations and optional reduction using Scalar Engine or GpSIMD Engine (on NeuronCore-v4+). |
-| [tensor_reduce](api-nki-isa-tensor.md#nki-isa-tensor_reduce) | Apply a reduction operation to the free axes of an input `data` tile using Vector Engine. |
+| [tensor_reduce](api-nki-isa-tensor.md#nki-isa-tensor_reduce) | Apply a reduction operation to the free axes of an input `data` tile. |
 | [tensor_partition_reduce](api-nki-isa-tensor.md#nki-isa-tensor_partition_reduce) | Apply a reduction operation across partitions of an input `data` tile using GpSimd Engine. |
 | [tensor_tensor](api-nki-isa-tensor.md#nki-isa-tensor_tensor) | Perform an element-wise operation of input two tiles using Vector Engine or GpSimd Engine. |
 | [tensor_tensor_scan](api-nki-isa-tensor.md#nki-isa-tensor_tensor_scan) | Perform a scan operation of two input tiles using Vector Engine. |
@@ -53,9 +51,7 @@ giving you fine-grained control over the underlying hardware capabilities.
 | [register_store](api-nki-isa-misc.md#nki-isa-register_store) | Store the value from a virtual register into memory (HBM/SBUF). |
 | [scalar_load](api-nki-isa-misc.md#nki-isa-scalar_load) | Load a scalar value from a 1x1 tensor. |
 | [scalar_store](api-nki-isa-misc.md#nki-isa-scalar_store) | Store a scalar value to a 1x1 tensor in memory. |
-| [core_barrier](api-nki-isa-local-collective.md#nki-isa-core_barrier) | Synchronize execution across multiple NeuronCores by implementing a barrier mechanism. |
-| [sendrecv](api-nki-isa-local-collective.md#nki-isa-sendrecv) | Perform point-to-point communication between NeuronCores by sending and receiving data simultaneously using DMA engines. |
-| [sendrecv_compute](api-nki-isa-local-collective.md#nki-isa-sendrecv_compute) | Perform point-to-point communication between NeuronCores and reduce the local and received tiles into a single result, using the DMA engine's reduction capability. |
+| [scalar_alu](api-nki-isa-misc.md#nki-isa-scalar_alu) | Apply a binary integer operation to two scalar values. |
 | [rng](api-nki-isa-misc.md#nki-isa-rng) | Generate pseudo random numbers using the Vector or GpSimd Engine. |
 | [rand2](api-nki-isa-misc.md#nki-isa-rand2) | Generate pseudo random numbers with uniform distribution using Vector Engine. |
 | [rand_set_state](api-nki-isa-misc.md#nki-isa-rand_set_state) | Seed the pseudo random number generator (PRNG) inside the engine. |
@@ -63,6 +59,20 @@ giving you fine-grained control over the underlying hardware capabilities.
 | [set_rng_seed](api-nki-isa-misc.md#nki-isa-set_rng_seed) | Seed the pseudo random number generator (PRNG) inside the Vector Engine. |
 | [nonzero_with_count](api-nki-isa-misc.md#nki-isa-nonzero_with_count) | Find indices of nonzero elements in an input tensor and their total count using GpSimd Engine. |
 | [topk](api-nki-isa-tensor.md#nki-isa-topk) | Find the k largest values and their indices in each 16-partition group using GpSIMD Engine. |
+
+## LNC compatibility APIs
+
+These entry points are deprecated in favor of the nki.lnc APIs.
+They remain available for existing kernels and emit `DeprecationWarning` at
+the call site. Migrate to the corresponding `nki.lnc` API. The legacy
+`pipe_id` argument to `nki.isa.sendrecv` remains ignored; remove it when
+migrating to `nki.lnc.sendrecv`.
+
+| Symbol | Summary |
+| --- | --- |
+| [core_barrier](api-nki-isa-local-collective.md#nki-isa-core_barrier) | Synchronize execution across physical NeuronCores sharing an HBM stack. |
+| [sendrecv](api-nki-isa-local-collective.md#nki-isa-sendrecv) | Perform point-to-point communication between NeuronCores by sending and receiving data simultaneously using DMA engines. |
+| [sendrecv_compute](api-nki-isa-local-collective.md#nki-isa-sendrecv_compute) | Perform point-to-point communication between NeuronCores and reduce the local and received tiles into a single result, using the DMA engine's reduction capability. |
 
 ## NKI ISA Config Enums
 
@@ -83,3 +93,13 @@ giving you fine-grained control over the underlying hardware capabilities.
 | [get_nc_version](api-nki-isa-tensor.md#nki-isa-get_nc_version) | Returns the nc_version of the current target context. |
 
 ## Constants
+
+| Symbol | Summary |
+| --- | --- |
+| [NkiInstruction](api-nki-isa-misc.md#nki-isa-NkiInstruction) | Handle or named reference to a NKI instruction. |
+
+## Scheduling references
+
+| Symbol | Summary |
+| --- | --- |
+| [instruction](api-nki-isa-misc.md#nki-isa-instruction) | Reference an instruction by its name or tensor debug names. |

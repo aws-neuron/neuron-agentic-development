@@ -85,11 +85,10 @@ The excess bytes have two possible sources. Separate them before deciding
 which investigation to pursue.
 
 ```python
-# Spill traffic: compiler-inserted SBUF <-> HBM evictions
-spill_bytes = (
-    dma_agg[dma_agg['dest'].str.contains('VIRTUAL', na=False)]['transfer_bytes'].sum()
-    + dma_agg[dma_agg['source'].str.contains('VIRTUAL', na=False)]['transfer_bytes'].sum()
-)
+# Spill traffic: compiler-inserted SBUF <-> HBM evictions. neuron-explorer labels them in
+# DmaPacketAggregated.spill_type ('save' = SBUF -> HBM temp, 'reload' = HBM temp -> SBUF),
+# derived from source/dest, so there's no need to match location strings.
+spill_bytes = dma_agg[dma_agg['spill_type'].isin(['save', 'reload'])]['transfer_bytes'].sum()
 
 # Per-tensor breakdown
 by_var = dma_agg.groupby('variable').agg(
@@ -119,9 +118,11 @@ print(f"\nreload_excess:  {reload_excess / 1e6:>8.0f} MB  ({reload_pct:.0f}% of 
 print(f"spill_bytes:    {spill_bytes / 1e6:>8.0f} MB  ({spill_pct:.0f}% of excess)")
 ```
 
-**Spill traffic**: transfers where `source` or `dest` contains `[VIRTUAL]` —
-compiler-inserted SBUF-HBM evictions. These appear in `DmaPacketAggregated`
-but not in `TensorInfo`.
+**Spill traffic**: transfers with `spill_type` set (`save` or `reload`) —
+compiler-inserted SBUF-HBM evictions. Use the column rather than matching `VIRTUAL` in
+`source`/`dest`: a substring test also catches HBM-temp → HBM-temp copies
+(`[[VIRTUAL]]` → `[VIRTUAL]`), which are not evictions, and summing `dest` and `source`
+matches separately counts those rows twice.
 
 **Reload traffic**: input tensors (`type = 'IN'` in `TensorInfo`) loaded more
 than once. The per-tensor excess is `total_bytes - tensor_size`. Tensors not
@@ -195,7 +196,7 @@ flow = pd.read_parquet(f"{d}/Flow.parquet")
 inst_to_agg = flow[(flow['in_table'] == 'Instruction')
                    & (flow['out_table'] == 'DmaPacketAggregated')]
 
-spill_reloads = dma_agg[dma_agg['source'].str.contains('VIRTUAL', na=False)]
+spill_reloads = dma_agg[dma_agg['spill_type'] == 'reload']
 reload_flow = inst_to_agg[inst_to_agg['out_id'].isin(set(spill_reloads['id']))]
 
 joined = reload_flow.merge(
@@ -252,8 +253,9 @@ Rank by `spill_cost_mb` to find the dominant contributor.
   Step 1 totals are unaffected since they use DPA directly.
 
 - **Spill save-direction flow edges have partial coverage**: Step 2b
-  uses the reload direction (VIRTUAL→SB) because save-direction
-  (SB→VIRTUAL) flow edges may be missing for 5-40% of spill transfers.
+  uses the reload direction (`spill_type == 'reload'`, HBM temp → SB) because
+  save-direction (`spill_type == 'save'`) flow edges may be missing for 5-40% of spill
+  transfers.
   Since each buffer is saved and reloaded for identical bytes,
   `spill_cost = 2 × reload_bytes`.
 

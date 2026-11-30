@@ -20,105 +20,131 @@ Logical NeuronCore (LNC) instructions.
 isa.core_barrier(data, cores, engine=engine.gpsimd, name=None)
 ```
 
-Synchronize execution across multiple NeuronCores by implementing a barrier mechanism.
+Synchronize execution across physical NeuronCores sharing an HBM stack.
 
+> **Warning:**
+>
+> This API is deprecated. Use `nki.lnc.core_barrier` instead.
+>
 > **Note:**
 > Available only on NeuronCore-v3 or newer.
 >
 
-This instruction creates a synchronization point where all specified NeuronCores must
-reach before any can proceed. The barrier is implemented using a semaphore-based protocol
-where each NeuronCore writes a semaphore to each other core (remote semaphore update)
-and then waits for the other cores' semaphores before continuing execution (local semaphore wait).
+This instruction creates a synchronization point where all specified NeuronCores
+must reach before any can proceed. The barrier is implemented using a
+semaphore-based protocol where each NeuronCore writes a semaphore to each other
+core (remote semaphore update) and then waits for the other cores' semaphores
+before continuing execution (local semaphore wait).
 
 The use case is when two NeuronCores both need to write to disjoint portions of a
-shared HBM tensor (`data`) and they both need to consume the tensor after both cores
-have finished writing into the tensor. In this case, both cores can perform the write to
-`data` in HBM using `nisa.dma_copy`, and then signal to each other when the write operation is complete
-using `nisa.core_barrier`.
+shared HBM tensor (`data`) and they both need to consume the tensor after both
+cores have finished writing into the tensor. In this case, both cores can
+perform the write to `data` in HBM using `nki.isa.dma_copy`, and then signal
+to each other when the write operation is complete using `nki.lnc.core_barrier`.
 
-Currently only `cores=(0, 1)` is supported, synchronizing exactly two NeuronCores that share the same HBM
-stack. This applies at LNC degree 1 and 2.
+Currently only `cores=(0, 1)` is supported, synchronizing exactly two physical
+NeuronCores that share the same HBM stack. This applies at LNC degree 1 and 2.
+At LNC degree 1, each physical core forms a separate Logical NeuronCore, but
+the pair can still access shared HBM and use the barrier to wait for each
+other's writes.
 
-The `data` parameter represents the shared data that all cores need to synchronize on.
-This must be data in shared HBM that multiple cores are accessing.
+The `data` parameter represents the shared data that all cores need to synchronize
+on. This must be data in shared HBM that multiple cores are accessing.
 
-The `engine` parameter allows specifying which engine inside the NeuronCores should execute the barrier
-instruction (that is, the remote semaphore update and local semaphore wait). The barrier will block
-execution on this engine, other engines will not be blocked. The DMA Engine
+The `engine` parameter allows specifying which engine inside the NeuronCores
+should execute the barrier instruction (that is, the remote semaphore update and
+local semaphore wait). The barrier will block execution on this engine, other
+engines will not be blocked. The DMA Engine
 (`nki.isa.engine.dma`) cannot execute the barrier instruction and is rejected.
 
-- **data** — the shared data that all cores need to synchronize on; must be data in shared HBM
+- **data** — the shared data that all cores need to synchronize on; must be data in
+    shared HBM
 - **cores** — a tuple of core indices to synchronize; only `(0, 1)` is supported
-- **engine** — the engine to execute the barrier instruction on; defaults to GpSimd Engine
+- **engine** — the engine to execute the barrier instruction on; defaults to GpSimd
+    Engine
+- **name** — (optional) name for the instruction.
 
 Example:
 
+Run the kernel with LNC degree 2 and input shape `(2, 128, 64)`.
+
 ```python
-# Synchronize between two cores after each core writes to half of shared tensor
-shared_tensor = nl.ndarray((batch_size, hidden_dim), dtype=nl.float32, buffer=nl.shared_hbm)
+import nki
+import nki.isa as nisa
+import nki.language as nl
+import nki.lnc as lnc
 
-# Each core writes to half of the tensor
-if core_id == 0:
-    # Core 0 writes to first half
-    core0_data = nl.ndarray((batch_size // 2, hidden_dim), dtype=nl.float32, buffer=nl.sbuf)
-    nisa.dma_copy(dst=shared_tensor[:batch_size // 2, :], src=core0_data)
-else:
-    # Core 1 writes to second half
-    core1_data = nl.ndarray((batch_size // 2, hidden_dim), dtype=nl.float32, buffer=nl.sbuf)
-    nisa.dma_copy(dst=shared_tensor[batch_size // 2:, :], src=core1_data)
-
-core_barrier(data=shared_tensor, cores=(0, 1))
-
-# Now both cores can safely read the complete tensor
+@nki.jit
+def core_barrier_kernel(src):
+    rank = nl.program_id(0)
+    tile = nl.ndarray(src.shape[1:], dtype=src.dtype, buffer=nl.sbuf)
+    shared = nl.ndarray(src.shape, dtype=src.dtype, buffer=nl.shared_hbm)
+    out = nl.ndarray(src.shape, dtype=src.dtype, buffer=nl.shared_hbm)
+    nisa.dma_copy(dst=tile, src=src[rank])
+    nisa.dma_copy(dst=shared[rank], src=tile)
+    lnc.core_barrier(shared, (0, 1))
+    nisa.dma_copy(dst=tile, src=shared[1 - rank])
+    nisa.dma_copy(dst=out[rank], src=tile)
+    return out
 ```
 
 ---
 
 ### nki.isa.sendrecv {#nki-isa-sendrecv}
 
-`nki.isa.sendrecv(src, dst, send_to_rank, recv_from_rank, pipe_id, dma_engine, name)`
+`nki.isa.sendrecv(src, dst, send_to_rank, recv_from_rank, pipe_id, dma_engine, name, priority)`
 
 **Engine:** DMA Engine
 
 **Signature:**
 ```python
-isa.sendrecv(src, dst, send_to_rank, recv_from_rank, pipe_id, dma_engine=dma_engine.dma, name=None)
+isa.sendrecv(src, dst, send_to_rank, recv_from_rank, pipe_id=None, dma_engine=dma_engine.dma, name=None, priority=None)
 ```
 
-Perform point-to-point communication between NeuronCores by sending and receiving data
-simultaneously using DMA engines.
+Perform point-to-point communication between NeuronCores by sending and receiving
+data simultaneously using DMA engines.
+
+> **Warning:**
+>
+> This API is deprecated. Use `nki.lnc.sendrecv` instead.
+>
+
+When migrating to `nki.lnc.sendrecv`, remove the ignored `pipe_id` argument.
 
 > **Note:**
 > Available only on NeuronCore-v3 or newer.
 >
 
-This instruction enables bidirectional data exchange between two NeuronCores within a
-Logical NeuronCore (LNC) configuration.
+This instruction enables bidirectional data exchange between two NeuronCores
+within a Logical NeuronCore (LNC) configuration.
 The current NeuronCore sends its `src` tile to the `dst` location of the target
 NeuronCore specified by `send_to_rank`,
-while simultaneously receiving data from `recv_from_rank` into its own `dst` tile.
+while simultaneously receiving data from `recv_from_rank` into its own `dst`
+tile.
 
-The use case is when NeuronCores need to exchange data for distributed computation patterns,
-such as all-gather communication or other collective operations where cores need to
-coordinate their computations by exchanging tiles.
+The use case is when NeuronCores need to exchange data for distributed computation
+patterns, such as all-gather communication or other collective operations where
+cores need to coordinate their computations by exchanging tiles.
 
 This instruction is only allowed in NeuronCore-v3 or newer when
 [LNC (Logical NeuronCore)](../lnc.md)
-is enabled. The communication occurs between NeuronCores that share the same HBM stack within the LNC configuration.
-Therefore, `send_to_rank` and `recv_from_rank` must be either 0 or 1.
+degree 2 is enabled. The communication occurs between NeuronCores that share
+the same HBM stack within the LNC configuration. Therefore, `send_to_rank`
+and `recv_from_rank` must be either 0 or 1.
 
-The `pipe_id` parameter provides synchronization control by grouping sendrecv operations. Operations with the same
-`pipe_id` form a logical group where all operations in the group must complete before any can proceed. Operations
-with different `pipe_id` values can progress independently without blocking each other.
+Sendrecv messages are paired across NeuronCore ranks positionally by program
+order: the Nth `sendrecv` on one rank rendezvous with the Nth `sendrecv`
+on the peer rank. The compiler can reorder `sendrecv` ops, but applies
+the same order on every rank, so the pairing is unchanged.
 
 The `dma_engine` parameter specifies which DMA transfer mechanism to use:
 
-- `nisa.dma_engine.dma` (default): Uses the standard DMA engine with CoreBarrier synchronization.
+- `nki.isa.dma_engine.dma` (default): Uses the standard DMA engine with
+  CoreBarrier synchronization.
   Can be triggered from any engine.
-- `nisa.dma_engine.gpsimd_dma`: Uses the GPSIMD's internal DMA engine for low-latency
-  SB-to-SB swaps in LNC=2. Implies GPSIMD as the trigger engine. This mode restricts the data size
-  per partition to not exceed:
+- `nki.isa.dma_engine.gpsimd_dma`: Uses the GpSimd Engine's internal DMA engine
+  for low-latency SBUF-to-SBUF swaps in LNC=2. Implies GpSimd as the trigger
+  engine. This mode restricts the data size per partition to not exceed:
 
    - 1024 bytes for 32-bit types
    - 512 bytes for 16-bit types
@@ -127,78 +153,95 @@ The `dma_engine` parameter specifies which DMA transfer mechanism to use:
 **Constraints.**
 
 - `src` and `dst` tiles must both be in SBUF.
-- `src` and `dst` must have the same data type, but they can be any supported data types in NKI.
+- `src` and `dst` must have the same data type, but they can be any supported
+  data types in NKI.
 - `src` and `dst` must have the same shape and layout.
-- `src` and `dst` must have the same partition dimension size and the same number of elements per partition.
+- `src` and `dst` must have the same partition dimension size and the same
+  number of elements per partition.
 
-- **src** — the source tile on the current NeuronCore to be sent to the target NeuronCore
-- **dst** — the destination tile on the current NeuronCore where received data will be stored
+- **src** — the source tile on the current NeuronCore to be sent to the target
+    NeuronCore
+- **dst** — the destination tile on the current NeuronCore where received data
+    will be stored
 - **send_to_rank** — rank ID of the target NeuronCore to send data to
 - **recv_from_rank** — rank ID of the source NeuronCore to receive data from
-- **pipe_id** — synchronization identifier that groups sendrecv operations; operations with the same pipe_id are synchronized
-- **dma_engine** — the DMA transfer mode; defaults to `nisa.dma_engine.dma`
+- **pipe_id** — deprecated and ignored; exists only for backward compatibility.
+- **dma_engine** — the DMA transfer mode; defaults to `nki.isa.dma_engine.dma`
+- **name** — (optional) name for the instruction.
+- **priority** — DMA quality-of-service priority from 0 (highest) to 3 (lowest).
+    Available on NeuronCore-v4 or newer. `None` uses the compiler default.
+    Must be `None` when `dma_engine=nki.isa.dma_engine.gpsimd_dma`.
 
 Example:
 
+Run the kernel with LNC degree 2 and input shape `(2, 128, 64)`.
+On NeuronCore-v4 or newer, pass `priority=0` to select the highest priority.
+
 ```python
-# Exchange data between two cores in a ring pattern
-num_cores = 2
-current_rank = nl.program_id()
-next_rank = (current_rank + 1) % num_cores
-prev_rank = (current_rank - 1) % num_cores
+import nki
+import nki.isa as nisa
+import nki.language as nl
+import nki.lnc as lnc
 
-# Data to send and buffer to receive
-send_data = nl.ndarray((batch_size, hidden_dim), dtype=nl.float32, buffer=nl.sbuf)
-recv_buffer = nl.ndarray((batch_size, hidden_dim), dtype=nl.float32, buffer=nl.sbuf)
-
-# Perform bidirectional exchange
-sendrecv(
-    src=send_data,
-    dst=recv_buffer,
-    send_to_rank=next_rank,
-    recv_from_rank=prev_rank,
-    pipe_id=0
-)
-
-# Now recv_buffer contains data from the previous core
+@nki.jit
+def sendrecv_kernel(src, priority=None, dma_engine=nisa.dma_engine.dma):
+    rank = nl.program_id(0)
+    tile = nl.ndarray(src.shape[1:], dtype=src.dtype, buffer=nl.sbuf)
+    nisa.dma_copy(dst=tile, src=src[rank])
+    received = nl.ndarray(src.shape[1:], dtype=src.dtype, buffer=nl.sbuf)
+    out = nl.ndarray(src.shape, dtype=src.dtype, buffer=nl.shared_hbm)
+    lnc.sendrecv(
+        src=tile,
+        dst=received,
+        send_to_rank=1 - rank,
+        recv_from_rank=1 - rank,
+        dma_engine=dma_engine,
+        priority=priority,
+    )
+    nisa.dma_copy(dst=out[rank], src=received)
+    return out
 ```
 
 ---
 
 ### nki.isa.sendrecv_compute {#nki-isa-sendrecv_compute}
 
-`nki.isa.sendrecv_compute(src, dst, send_to_rank, recv_from_rank, reduce_op, name)`
+`nki.isa.sendrecv_compute(src, dst, send_to_rank, recv_from_rank, reduce_op, name, priority)`
 
 **Engine:** DMA Engine
 
 **Signature:**
 ```python
-isa.sendrecv_compute(src, dst, send_to_rank, recv_from_rank, reduce_op, name=None)
+isa.sendrecv_compute(src, dst, send_to_rank, recv_from_rank, reduce_op, name=None, priority=None)
 ```
 
 Perform point-to-point communication between NeuronCores and reduce the local
 and received tiles into a single result, using the DMA engine's reduction
 capability.
 
+> **Warning:**
+>
+> This API is deprecated. Use `nki.lnc.sendrecv_compute` instead.
+>
 > **Note:**
-> Available only when running with
+> Available only on NeuronCore-v3 or newer, when running with
 > [LNC (Logical NeuronCore)](../lnc.md)
-> degree greater than 1.
+> degree 2.
 >
 
-This instruction combines a bidirectional data exchange (like `nisa.sendrecv`)
+This instruction combines a bidirectional data exchange (like `nki.lnc.sendrecv`)
 with a reduction. The current NeuronCore sends its `src` tile to the target
 NeuronCore specified by `send_to_rank`, simultaneously receives the peer
 tile from `recv_from_rank`, and writes `reduce_op(src, peer)` to `dst`.
 
 The use case is fusing an inter-core exchange with an element-wise reduction,
 such as cross-core all-reduce-style accumulation, without a separate
-`nisa.tensor_tensor` step after `nisa.sendrecv`.
+`nki.isa.tensor_tensor` step after `nki.lnc.sendrecv`.
 
 The communication is between the physical NeuronCores that make up the same
-Logical NeuronCore (LNC), so this instruction requires an LNC degree greater
-than 1, and `send_to_rank` / `recv_from_rank` must be a valid rank within
-the LNC (0 or 1 for LNC degree 2).
+Logical NeuronCore (LNC) and share an HBM stack, so this instruction requires
+an LNC degree of 2, and `send_to_rank` / `recv_from_rank` must be a valid
+rank within the LNC (0 or 1).
 
 The `reduce_op` parameter selects the reduction applied to the local `src`
 and the peer tile. Supported operations are `nl.add`, `nl.maximum`,
@@ -206,35 +249,52 @@ and `nl.minimum`.
 
 **Constraints.**
 
-- `src` and `dst` tiles must be in the same memory space: both in SBUF or both in private HBM (mixing SBUF and HBM, or using shared HBM, is not supported).
+- `src` and `dst` tiles must be in the same memory space: both in SBUF or both
+  in private HBM (mixing SBUF and HBM, or using shared HBM, is not supported).
 - `src` and `dst` must have the same data type.
 - `src` and `dst` must have the same shape and layout.
-- `src` and `dst` must have the same partition dimension size and the same number of elements per partition.
+- `src` and `dst` must have the same partition dimension size and the same
+  number of elements per partition.
 
 - **src** — the source tile on the current NeuronCore to be sent and reduced
-- **dst** — the destination tile on the current NeuronCore where the reduced result is stored
+- **dst** — the destination tile on the current NeuronCore where the reduced
+    result is stored
 - **send_to_rank** — rank ID of the target NeuronCore to send data to
 - **recv_from_rank** — rank ID of the source NeuronCore to receive data from
-- **reduce_op** — the reduction operation to apply: `nl.add`, `nl.maximum`, or `nl.minimum`
+- **reduce_op** — the reduction operation to apply: `nl.add`, `nl.maximum`, or
+    `nl.minimum`
+- **name** — (optional) name for the instruction.
+- **priority** — DMA quality-of-service priority from 0 (highest) to 3 (lowest).
+    Available on NeuronCore-v4 or newer. `None` uses the compiler default.
 
 Example:
 
+Run the kernel with LNC degree 2 and input shape `(2, 128, 64)`.
+On NeuronCore-v4 or newer, pass `priority=0` to select the highest priority.
+
 ```python
-# All-reduce-style accumulation across two cores in an LNC
-current_rank = nl.program_id()
-peer_rank = 1 - current_rank
+import nki
+import nki.isa as nisa
+import nki.language as nl
+import nki.lnc as lnc
 
-send_data = nl.ndarray((batch_size, hidden_dim), dtype=nl.float32, buffer=nl.sbuf)
-result = nl.ndarray((batch_size, hidden_dim), dtype=nl.float32, buffer=nl.sbuf)
-
-# result = send_data + peer's send_data
-sendrecv_compute(
-    src=send_data,
-    dst=result,
-    send_to_rank=peer_rank,
-    recv_from_rank=peer_rank,
-    reduce_op=nl.add,
-)
+@nki.jit
+def sendrecv_compute_kernel(src, reduce_op=nl.add, priority=None):
+    rank = nl.program_id(0)
+    tile = nl.ndarray(src.shape[1:], dtype=src.dtype, buffer=nl.sbuf)
+    nisa.dma_copy(dst=tile, src=src[rank])
+    reduced = nl.ndarray(src.shape[1:], dtype=src.dtype, buffer=nl.sbuf)
+    out = nl.ndarray(src.shape, dtype=src.dtype, buffer=nl.shared_hbm)
+    lnc.sendrecv_compute(
+        src=tile,
+        dst=reduced,
+        send_to_rank=1 - rank,
+        recv_from_rank=1 - rank,
+        reduce_op=reduce_op,
+        priority=priority,
+    )
+    nisa.dma_copy(dst=out[rank], src=reduced)
+    return out
 ```
 
 ---

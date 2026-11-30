@@ -181,7 +181,7 @@ Use multiple complementary checks (atol/rtol, max absolute difference, tensor no
 | Loop Type | Use Case | Unrolling |
 |-----------|----------|-----------|
 | `range(N)` | **Any compile-time-bounded loop** — the default | Full unroll |
-| `nl.fori_loop(lower, upper, body_fun, step=1)` | Counted loop with **runtime bound** | Structured on-chip loop (not unrolled) |
+| `nl.fori_loop(lower, upper, body_fun, step=1, unroll=None)` | Counted loop, **runtime or compile-time bound** | `unroll=None` (default): compiler decides. `unroll=False`: always a real on-device loop (bounds may be runtime). `unroll=True`: always fully unrolled at compile time (compilation fails if a bound is runtime-only) |
 | `nl.while_loop(init, body_fun)` | **Data-dependent** condition-driven loop | Structured on-chip loop (not unrolled) |
 | `nl.no_reorder()` (context manager) | Constrain scheduling of a region | n/a — a scheduling directive, not a loop |
 
@@ -197,10 +197,17 @@ and will be removed in future releases. Prefer using `range()` directly instead"
   `nl.no_reorder()` region; to carry state across iterations, keep it in SBUF/PSUM and mutate in
   place — correctness comes from the data dependency, not from the loop function.
 
+**Forcing unrolling (NKI 0.8.0+):** `nl.fori_loop` is not only for runtime bounds — pass
+`unroll=True` to require full compile-time unrolling of a constant-trip-count loop while keeping
+the structured-primitive form (a callable body with state carried in SBUF/PSUM). Use `range(N)`
+when a plain unrolled Python loop is all that is wanted.
+
 **Runtime/data-dependent loops (NKI 0.7.0+):** use `nl.fori_loop` (counted, runtime bound) or
 `nl.while_loop` (condition-driven), NOT `for i in nl.dynamic_range(...)` or bare `while reg:` —
-those cannot work on the default `standard` frontend, where a runtime register has no value at
-trace time. See `references/nki-language-constraint.md` for the before/after patterns and rules, and
+`nl.dynamic_range` is removed in 0.8.0 (along with the `custom` frontend), and on 0.7.0 neither
+works on the default `standard` frontend, where a runtime value has no value at trace time. Drive
+loop bounds and `while` conditions with an `NkiScalar` from `nisa.scalar_load` — the `register_*`
+APIs are deprecated in 0.8.0. See `references/nki-language-constraint.md` for the before/after patterns and rules, and
 `/neuron-nki-docs` (api-nki-language-dims.md) for the `fori_loop` / `while_loop` API signatures.
 
 ## Common Patterns
@@ -257,6 +264,9 @@ References are tiered to minimize overhead on simple tasks. Load only what you n
 ### API features documented in `/neuron-nki-docs` (query it, not duplicated here):
 - **Native `NkiTensor` view methods** — composable, zero-copy views callable directly on a tensor: `slice`, `select`, `permute`, `broadcast`, `expand_dim`, `squeeze_dim`, `reshape_dim`, `flatten_dims`, `rearrange`, `reshape`, `view`, `vector_select`, plus query methods `is_contiguous` / `is_indirect` and low-level `ap` / `get_pattern`. These are the native tensor methods (e.g. `t.slice(1, 0, 256)`); the `TensorView` helper above wraps the same ops for composing complex 3D+ `.ap()` patterns. Look up signatures/examples via `/neuron-nki-docs` → `api-nki-tensor.md`.
 - **Tensor indirection on compute ops (`.indirect()`)** — on NeuronCore-v4+, gather/scatter for **on-chip compute** (not just DMA): pass a `.indirect(index)` view as `dst` or `data` to `nc_matmul`, `nc_matmul_mx`, `tensor_tensor`, `tensor_scalar`, `tensor_reduce`, `tensor_copy`, `tensor_copy_predicated`, `tensor_scalar_reduce`, `tensor_scalar_cumulative`, `activation`, `activation_reduce`, `activate2`, `exponential`. Subject to quadrant/partition-alignment rules (group size 16 for vector/scalar/gpsimd, 32 for tensor engine). This extends the DMA-only `vector_offset` indirection to compute. Look up `NkiTensor.indirect` and the per-op notes via `/neuron-nki-docs`.
+
+- **Running kernels from host code without a framework (NKI 0.8.0+)** — `nki.execute(kernel, *args, **kwargs)` runs one kernel on NumPy inputs, and takes either a `@nki.jit` kernel or a plain undecorated function (so a function another code path decorates can be run as-is, without adding `@nki.jit`); `nki.multi_rank_execute(kernel, world_size, per_rank_inputs)` runs it on several ranks at once, takes one `(args, kwargs)` pair per rank, and returns one result per rank. Do not start your own processes or loop `nki.execute` per rank. When ranks fail it raises `nki.MultiRankExecutionError`, whose `rank_failures` maps each failing rank id to its exception. `nki.simulate` / `nki.multi_rank_simulate` are the CPU-simulator counterparts. Signatures and examples: `/neuron-nki-docs` → `api-nki-tools.md`, `api-nki-errors.md`.
+- **Per-kernel compile configuration (`nki.compiler.CompileConfig`, NKI 0.8.0+)** — compiler-side allocation and scheduling options for one kernel, passed as `@nki.jit(compile_config=...)`. Which option fixes which symptom: [Per-Kernel Compile Configuration](#per-kernel-compile-configuration-nki-080) below; every option's type and the enums: `/neuron-nki-docs` → `api-nki-compiler.md`.
 
 ### Load when advanced patterns are needed (complex kernels only):
 - `references/performance-basics.md` - Optimization patterns (fusion, double buffering)
@@ -489,6 +499,48 @@ else:
     column_tiling_dim = 128  # Large T: use 128
 ```
 
+
+## Per-Kernel Compile Configuration (NKI 0.8.0+)
+
+The guidelines above are code changes. When the code is sound but a profile still shows a
+scheduling or allocation symptom, a `CompileConfig` on that one kernel can remove it without
+rewriting the kernel:
+
+```python
+from nki.compiler import Allocation, CompileConfig, OptLevel
+
+@nki.jit(compile_config=CompileConfig(allocation=Allocation.LINEAR, opt_level=OptLevel.O2))
+def my_kernel(x):
+    ...
+```
+
+- **Options are keyword-only and typed.** `CompileConfig(AddressRotation.AUTO)` is rejected;
+  name every option. An enum-typed option takes the enum, not a bool:
+  `address_rotation=AddressRotation.ENABLE`, never `address_rotation=True`. Types and enum
+  members: `/neuron-nki-docs` → `api-nki-compiler.md`.
+- **Most options need the new flow**, `allocation=Allocation.LINEAR`, which is opt-in and
+  experimental; without `allocation` a kernel compiles in the current flow. Under another
+  setting such an option has no effect, or `CompileConfig` raises `ValueError`.
+- **Measure, don't assume.** The new flow can make a kernel faster or slower. Profile the
+  current flow as a baseline, then `LINEAR`, then `OptLevel.O2`, and keep only the options
+  that help (`/neuron-nki-profiling`).
+
+| What the kernel or its profile shows | Try | Needs |
+|---|---|---|
+| A performance problem, and no idea which option helps | `opt_level=OptLevel.O2` (turns most of the options below on) | `LINEAR` |
+| A DMA load waits for compute that reads a *different* tensor | `prefetch_auto=True` | `LINEAR` |
+| A DMA load waits for compute that reads the *same* tile, e.g. one tile reused in a loop | `split_reused_buffers=True`; in the current flow `non_ssa_legalization=True` | `LINEAR` / current flow |
+| The same data is loaded into SBUF again while the first copy is still there | `dma_copy_elim=True` | `LINEAR` |
+| A copy only moves data the next instruction could read in place | `tensor_copy_elim=True` | `LINEAR` |
+| Copies or zero memsets of 1- or 2-byte data take a noticeable share of engine time | `element_widening=True` | `LINEAR` |
+| One engine is busy while another that could run the same work is idle | `engine_balancing=True` | `LINEAR` + `scheduling=True` |
+| The compiler removes an instruction you need, such as a section you time on its own | `dead_code_elim=False` (new flow: also `remove_unused_instructions=False`, `remove_overwritten_writes=False`) | any flow |
+| Explicit buffer lifetimes with `nki.experimental` (`ndarray(..., manual_free=True)`, `alloc_scope`, `tensor_free`) | `allocation=Allocation.LINEAR` (required) | — |
+| The new allocation runs out of memory | change the kernel to fit, or `sbuf_allocation_fallback=True` | `LINEAR` |
+
+Every option, with when to use it, its cost and its limits, plus the full tuning procedure:
+`/neuron-nki-docs` → `deep-dives/nki-compile-config.md` ("Which option do I need?",
+"How to tune a kernel").
 
 ## Related Skills
 

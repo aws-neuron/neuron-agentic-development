@@ -35,7 +35,9 @@ Find indices of the 8 given vals in each partition of the data tensor.
 
 This instruction first loads the 8 values,
 then loads the data tensor and outputs the indices (starting at 0) of the first
-occurrence of each value in the data tensor, for each partition.
+occurrence of each value in the data tensor, for each partition. Each index is a
+position in the iteration order of the access pattern: 0 is the first element
+that the pattern visits, not column 0 of the tile.
 
 The `data` tensor can have at most four free dimensions (maximum rank 5),
 while `dst` and `vals` can have at most two free dimensions (maximum rank 3).
@@ -49,6 +51,15 @@ output slot is set to an all-ones sentinel (`0xFFFFFFFF` for uint32,
 `0xFFFF` for uint16).
 
 If provided, a mask is applied only to the data tensor.
+
+**Dynamic access patterns.**
+
+`data` may carry a dynamic access pattern built with
+`nki.language.NkiTensor.ap`, whose `stride` and `count` slots hold a
+`nki.isa.NkiScalar` read at runtime. `dst` and `vals` must be static,
+with no register-bound `stride` or `count`. The partition dimension (dim 0)
+of `data` is also an exception: both its `stride` and its `count` must be
+Python `int` values, so put the dynamic slots on a free dimension.
 
 - **dst** — a 2D tile containing indices (uint16 or uint32) of the 8 values in each partition with shape [par_dim, 8]
 - **data** — the data tensor to find indices from
@@ -116,14 +127,13 @@ The figure below illustrates how to map a matrix multiplication from a mathemati
 to `nisa.nc_matmul` on Tensor Engine. The stationary tensor is loaded into the systolic array first and
 stays in place, while the moving tensor streams through the array during computation.
 For more detailed discussion of Tensor Engine capabilities, see
-[Trainium arch guide](../../architecture/trainium_inferentia2_arch.md).
+[Trainium arch guide](../../architecture/trainium_inferentia2_arch.md#tensor-engine).
 
 **Performance mode.**
 
-On NeuronCore-v2, performance mode is not supported.
-On NeuronCore-v3 and NeuronCore-v4, Tensor Engine supports FP8 double performance mode, enabled by setting
+Tensor Engine supports FP8 double performance mode, enabled by setting
 performance mode to `double_row`.
-See [Trainium2 arch guide](../../architecture/trainium2_arch.md)
+See [Trainium2 arch guide](../../architecture/trainium2_arch.md#double-fp8-matmul-performance)
 for more details.
 `double_row` performance mode cannot be combined with Tensor Engine column tiling mode (details below).
 
@@ -132,15 +142,25 @@ NeuronCore Tensor Engine is built upon a systolic array with 128 rows and 128 co
 Tensor Engine supports both row and column tiling modes, which allow multiple `nc_matmul` instructions with
 a stationary tile size smaller than [128, 128] to run in parallel to improve hardware utilization.
 Row tiling mode slices the 128 PE rows into 2x 64 row
-tiles (NeuronCore-v2 or newer), or 4x 32 row tiles (NeuronCore-v3 or newer). Column tiling mode slices
-the 128 PE columns in the same fashion. The row and column tile sizes can be set independently in the
-`tile_size` field as a tuple `(row_size, column_size)`. The stationary tile size must not exceed the chosen
-`tile_size`.
+tiles or 4x 32 row tiles. Column tiling mode slices
+the 128 PE columns in the same fashion. `tile_size` is a tuple `(row_size, column_size)` that sets the tile
+size. Each of `row_size` and `column_size` must be 128, 64, or 32. The stationary partition dimension size must
+not exceed `row_size`, and its free dimension size must not exceed `column_size`.
 
 In addition, a given `nc_matmul` can also pick the exact row and column tile within the 128x128 systolic
 array, by specifying the starting row and starting column in `tile_position` as a
-tuple `(start_row, start_column)`. The `start_row` must be a multiple of `row_size` specified in `tile_size`
-and must not exceed 128. Similarly, the `start_column` must be a multiple of `column_size` and must not exceed 128.
+tuple `(start_row, start_column)`. Each of `start_row` and `start_column` must be a multiple of the
+corresponding `tile_size` value, and start plus that value must not exceed 128. Place `stationary` and
+`moving` at SBUF partition `start_row`, and `dst` at PSUM partition `start_column`.
+
+> **Note:**
+> Known issue: NKI currently does not use `tile_size` to set the tile size. When tiling mode is enabled,
+> NKI derives the tile size from the stationary partition and free dimension sizes, each rounded up to 32, 64,
+> or 128. Set `tile_size` to those rounded values so it matches the tile size actually used. NKI also does
+> not yet check that each `tile_size` value is 128, 64, or 32, or that start plus that value does not exceed
+> 128. Whether such a configuration compiles depends on the stationary dimension sizes, which set the actual
+> tile size.
+>
 
 For example, setting `tile_position` to (64, 0) and `tile_size` to (64, 128) means using the bottom half
 of the systolic array.
@@ -167,7 +187,7 @@ The `accumulate` parameter controls whether the matmul result overwrites or accu
 and accumulate on subsequent iterations, or simply omit the parameter to let the compiler handle it.
 
 > **Note:**
-> On NeuronCore-v2 and NeuronCore-v3, matmul accumulating into a PSUM location that was value-initialized
+> On NeuronCore-v3, matmul accumulating into a PSUM location that was value-initialized
 > by a non-matmul instruction (e.g., `memset`, `tensor_copy`) is not supported and is
 > undefined behavior on hardware.
 >
@@ -176,13 +196,10 @@ and accumulate on subsequent iterations, or simply omit the parameter to let the
 
 Tensor Engine can transpose a tile in SBUF by loading it as a stationary tile and using an identity matrix
 as the moving tile.
-Starting NeuronCore-v3, turning on transpose mode by setting `is_transpose=True` enables bit-accurate
+Turning on transpose mode by setting `is_transpose=True` enables bit-accurate
 data transpose, which can transpose tensors with NaN/Inf values properly.
-See [Trainium2 arch guide](../../architecture/trainium2_arch.md)
+See [Trainium2 arch guide](../../architecture/trainium2_arch.md#built-in-transpose-support)
 for more details.
-
-On NeuronCore-v2, Tensor Engine does not support transpose mode natively. However, setting `is_transpose=True`
-ensures neuron-profile identifies this instruction as a transpose for performance metric accounting purposes.
 
 **Memory types.**
 
@@ -197,13 +214,13 @@ The input `stationary` and `moving` tiles can be one of these supported data typ
 (OCP FP8) is also supported; `float8_e4m3` (legacy) and `float8_e4m3fn` cannot be mixed in the same matmul.
 The `stationary` and `moving` tiles can have different data types, with one exception: if one of the input
 tiles is `tfloat32/float32`, the other tile must also be `tfloat32/float32`.
-On NeuronCore-v3 and NeuronCore-v4, when performance mode is `double_row`, `stationary` and `moving` tiles
+When performance mode is `double_row`, `stationary` and `moving` tiles
 must be one of `float8_e4m3` or `float8_e5m2` (plus `float8_e4m3fn` on NeuronCore-v4), but the two input
 tiles can have different float8 formats (except that legacy `float8_e4m3` and OCP `float8_e4m3fn` cannot
 appear together).
 
 The accumulation precision internal to Tensor Engine is float32.
-The `dst` tile must be a float32 tile in NeuronCore-v2 and NeuronCore-v3. Starting NeuronCore-v4,
+The `dst` tile must be a float32 tile in NeuronCore-v3. Starting NeuronCore-v4,
 `dst` can either be a float32 or bfloat16 tile.
 
 **Layout.**
@@ -227,7 +244,7 @@ exceed 128 when tiling mode is off or `row_size` specified in `tile_size` when t
 The free dimension size of `stationary` must not exceed 128 when tiling mode is off or `column_size`
 in `tile_size` when tiling mode is on.
 
-On NeuronCore-v2 and -v3, the free dimension size of `moving` tile must not exceed 512, matching the maximum
+On NeuronCore-v3, the free dimension size of `moving` tile must not exceed 512, matching the maximum
 number of float32 elements per PSUM bank. Starting NeuronCore-v4, the free dimension size of `moving` tile
 can go up to 4096 for float32 `dst` or 8192 for bfloat16 `dst`, matching the size of 8x PSUM banks
 (the entire PSUM).
@@ -281,6 +298,18 @@ When operands are manually allocated, their base partitions must satisfy:
 - if `dst` uses `.indirect()`, `dst`'s `index` starts on the same
   partition as `stationary`.
 
+**Dynamic access patterns.**
+
+`moving` and `dst` may each carry a dynamic access pattern built with
+`nki.language.NkiTensor.ap`, whose `stride` and `count` slots hold a
+`nki.isa.NkiScalar` read at runtime. Every `stride` and `count` of
+`stationary` must be a Python `int`.
+
+The partition dimension (dim 0) of `moving` and `dst` must also be static,
+so put the dynamic slots on a free dimension. A dynamic access pattern is also
+unsupported with `is_transpose=True` and with
+`perf_mode=nki.isa.matmul_perf_mode.double_row`.
+
 - **dst** — the matmul output
 - **stationary** — the stationary operand
 - **moving** — the moving operand
@@ -290,14 +319,14 @@ When operands are manually allocated, their base partitions must satisfy:
 - **is_moving_onezero** — hints to the compiler whether the `moving` operand is a tile with ones/zeros only;
                        setting this field explicitly could lead to 2x better performance
                        if `moving` tile is in float32; the field has no impact for non-float32 `moving`
-- **is_transpose** — controls Tensor Engine transpose mode on/off starting NeuronCore-v3
+- **is_transpose** — controls Tensor Engine transpose mode on/off
 - **accumulate** — if True, accumulate the matmul result into the existing `dst` PSUM tile content;
                    if False, overwrite the existing content;
                    if None (default), auto-detect based on whether this PSUM location was previously written.
                    Not exposed for `nc_transpose`.
-- **tile_position** — a 2D tuple (start_row, start_column) to control starting row in Tensor Engine tiling mode; start_column must be 0
-- **tile_size** — a 2D tuple (row_size, column_size) to control row tile size in Tensor Engine tiling mode; column_size must be 128
-- **perf_mode** — controls Tensor Engine FP8 double performance mode on/off starting NeuronCore-v3: `matmul_perf_mode.none` (default) disables double FP8 mode; `matmul_perf_mode.double_row` enables double FP8 mode which achieves 2x matmul throughput by packing two FP8 weight/ifmap element pairs and computing two multiplications in parallel per cycle; cannot be combined with column tiling mode. See the [Trainium2 arch guide](../../architecture/trainium2_arch.md) for more information.
+- **tile_position** — a 2D tuple (start_row, start_column) to control starting row and column in Tensor Engine tiling mode
+- **tile_size** — a 2D tuple (row_size, column_size) setting the row and column tile sizes in Tensor Engine tiling mode
+- **perf_mode** — controls Tensor Engine FP8 double performance mode on/off: `matmul_perf_mode.none` (default) disables double FP8 mode; `matmul_perf_mode.double_row` enables double FP8 mode which achieves 2x matmul throughput by packing two FP8 weight/ifmap element pairs and computing two multiplications in parallel per cycle; cannot be combined with column tiling mode. See the [Trainium2 arch guide](../../architecture/trainium2_arch.md#double-fp8-matmul-performance) for more information.
 
 Examples:
 
@@ -357,7 +386,7 @@ The NeuronCore-v4 Tensor Engine supports matrix multiplication of MXFP8/MXFP4 qu
 This instruction performs matrix multiplication between quantized `stationary` and `moving` matrices while
 applying dequantization scales during computation. The micro-scaling group size is 32 elements in groups of
 8 partitions × 4 elements per partition of both `stationary` and `moving` tensors.
-See [Trainium3 arch guide](../../architecture/trainium3_arch.md)
+See [Trainium3 arch guide](../../architecture/trainium3_arch.md#quad-mxfp8mxfp4-matmul-performance)
 for more detailed discussion.
 
 **Tiling Mode.**
@@ -367,12 +396,22 @@ For `nc_matmul_mx`, Tensor Engine supports only row tiling mode, which allows mu
 a stationary partition dimension size smaller than 128 to run in parallel to improve hardware utilization.
 Row tiling mode slices the 128 PE rows into 2x 64 row tiles or 4x 32 row tiles.
 
-The row tile size can be set in the `tile_size` field as a tuple `(row_size, column_size)`,
-where `column_size` must be 128. The stationary tile size must not exceed the chosen `tile_size`.
+`tile_size` is a tuple `(row_size, column_size)` that sets the row tile size. `row_size` must be 128, 64,
+or 32, and `column_size` must be 128. The stationary partition dimension size must not exceed `row_size`.
 
 A given `nc_matmul_mx` can pick the exact row tile within the 128x128 systolic array by specifying the starting row
 in `tile_position` as a tuple `(start_row, start_column)`, where `start_column` must be 0.
-The `start_row` must be a multiple of `row_size` specified in `tile_size` and must not exceed 128.
+The `start_row` must be a multiple of `row_size`, and `start_row + row_size` must not exceed 128. Place
+`stationary`, `moving`, and their scales at SBUF partition `start_row`.
+
+> **Note:**
+> Known issue: NKI currently does not use `row_size` to set the row tile size. When tiling mode is enabled,
+> NKI derives the row tile size from the stationary partition dimension size. Set `row_size` to that value so
+> it matches the tile size actually used. A row tile smaller than 128 also currently requires a stationary
+> free dimension size greater than 64. NKI also does not yet check that `row_size` is 128, 64, or 32, or
+> that `start_row + row_size` does not exceed 128. Whether such a configuration compiles depends on the
+> stationary partition dimension size, which sets the actual row tile size.
+>
 
 For example, setting `tile_position` to (64, 0) and `tile_size` to (64, 128) means using the bottom half
 of the systolic array.
@@ -405,7 +444,8 @@ The free dimension of the `stationary` tile matches the partition
 dimension of the output `dst` tile in size, while the free dimension of the `moving` tile
 matches the free dimension of the `dst` tile in size.
 
-The scale tensors follow a special layout requirement. See more details in `nisa.quantize_mx` API doc.
+The scale tensors must follow the layout described in
+nisa.quantize_mx.
 
 *Tile size*
 
@@ -413,8 +453,10 @@ The scale tensors follow a special layout requirement. See more details in `nisa
 - The free dimension size of `stationary` must be even and not exceed 128.
 - The free dimension size of `moving` must not exceed 4096 when `dst` is in float32 or 8192 when `dst` is in
   bfloat16, matching the size of 8x PSUM banks (the entire PSUM).
-- The scale tensors have partition dimensions that depend on whether the data tensors span multiple quadrants.
-  See more details in `nisa.quantize_mx` API doc.
+- Each scale view must start at offset 0, 4, 8, or 12 within its data's
+  starting 32-partition quadrant and span at least `(P // 32 - 1) * 32 + 4`
+  partitions, where `P` is the data tile's partition dimension size.
+  This covers all four scale rows in the last quadrant used by the data tile.
 - `dst` can have at most three free dimensions (maximum rank 4). Each of
   `stationary`, `moving`, `stationary_scale`, and `moving_scale` must be
   contiguous in memory (multiple free dimensions are allowed if they collapse to a
@@ -455,9 +497,9 @@ When operands are manually allocated, their base partitions must satisfy:
 - **tile_position** — (optional) a 2D tuple (start_row, start_column) to control
                       the starting row in Tensor Engine tiling mode;
                       `start_column` must be 0
-- **tile_size** — a 2D tuple (row_size, column_size) to control row and
-                  column tile sizes in Tensor Engine tiling mode; `column_size`
-                  must be 128.
+- **tile_size** — (optional) a 2D tuple (row_size, column_size) setting the row tile
+                  size in Tensor Engine tiling mode; `column_size` must be
+                  128.
 - **accumulate** — (optional) if True, accumulate the matmul result into the existing
                    `dst` PSUM tile content; if False, overwrite the
                    existing content; if None (default), auto-detect based on
@@ -488,7 +530,7 @@ of quadrants. In the case with more than one quadrant, the shuffle is applied to
 and the same `shuffle_mask` is used for each quadrant. For more information about the cross-partition data movement,
 see [cross-partition data movement](../../architecture/trainium_inferentia2_arch.md).
 
-This API has 4 constraints on `src` and `dst`:
+This API has 5 constraints on `src` and `dst`:
 
 #. `dst` must have same data type as `src`.
 #. `dst` must have the same number of elements per partition as `src`.
@@ -507,9 +549,18 @@ This API has 4 constraints on `src` and `dst`:
 
   * If `num_active_partitions` is 32, `src_start_partition`/`dst_start_partition` must be 0/32/64/96.
 
+#. In each active quadrant `q`, every lane `i < dst_num_partitions` whose
+   `shuffle_mask[i]` is not 255 reads `src` partition
+   `32 * q + shuffle_mask[i]`, counted from `src_start_partition`. That
+   partition must lie inside the partitions `src` accesses. Lanes at or past
+   a `dst` of fewer than 32 partitions are disabled and are not checked. For
+   example, broadcasting one `src` partition with `shuffle_mask=[0] * 32`
+   works only for a `dst` of at most 32 partitions.
+
 - **dst** — the destination tile
 - **src** — the source tile
 - **shuffle_mask** — a 32-element list that specifies the shuffle source and destination partition
+    Each entry must be in [0, 31] or be 255.
 
 ---
 
@@ -559,9 +610,10 @@ The `operand1` tile must have the same shape as `data` for element-wise operatio
 The scalar broadcasting in the first operation is performed at no additional performance cost,
 making this instruction have approximately the same latency as a regular `tensor_tensor` instruction.
 
-Both `op0` and `op1` must be arithmetic operators (see [Supported Math Operators for NKI ISA](nki.api.shared.md#nki-aluop) for supported operators).
-Bitvec operators are not supported. When the operators are non-commutative (e.g., subtract),
-operand ordering can be reversed using `reverse0` and `reverse1` flags.
+Both `op0` and `op1` must be arithmetic operators, or both must be bitvec
+operators (see [Supported Math Operators for NKI ISA](nki.api.shared.md#supported-math-operators-for-nki-isa) for supported operators). When the operators are
+non-commutative (e.g., subtract), operand ordering can be reversed using
+`reverse0` and `reverse1` flags.
 
 **Memory types.**
 
@@ -572,10 +624,15 @@ written to either SBUF or PSUM.
 
 **Data types.**
 
-All input tiles can be any supported NKI data type (see [Supported Data Types](nki.api.shared.md#nki-dtype) for more information).
-The Vector Engine automatically casts input data types to float32 and performs all computations
-in float32 math. The float32 results are cast to the data type of output `dst`.
-See nki-type-casting for more information about type casting behavior.
+For arithmetic operators, all input tiles can be any supported NKI data type (see
+[Supported Data Types](nki.api.shared.md#supported-data-types) for more information). The Vector Engine automatically casts input
+data types to float32 and performs all computations in float32 math. The float32
+results are cast to the data type of output `dst`. See [Type Casting](nki.api.shared.md#type-casting) for
+more information about type casting behavior.
+
+For bitvec operators, all tiles must have the same integer data type, and a scalar
+`operand0` must be an integer. The Vector Engine works on the raw bits and does
+not cast data types.
 
 **Layout.**
 
@@ -596,8 +653,8 @@ In addition to the elementwise computation above, this API can optionally perfor
 reduction along the free dimension(s) of the elementwise result using Vector Engine,
 at a small additional performance cost. The reduction result is written into
 `reduce_res`, which must be a SBUF/PSUM tile with the same partition axis size as
-the input tile `data` and one element per partition. `reduce_op` must be `nl.add`;
-bitvec operators do not support accumulation.
+the input tile `data` and one element per partition. `reduce_op` must be
+`nl.add`. With bitvec operators, you cannot use `reduce_res`.
 
 .. math::
   dst = (data <op0> operand0) <op1> operand1 \\
@@ -613,22 +670,33 @@ The Vector Engine maintains internal accumulator registers that can be controlle
 
 > **Note:**
 > The accumulator registers are shared across Vector Engine accumulation instructions including
-> `~nki.isa.exponential`,
-> `~nki.isa.range_select`,
-> `~nki.isa.scalar_tensor_tensor`,
-> `~nki.isa.select_reduce`,
-> `~nki.isa.tensor_scalar_cumulative`, and
-> `~nki.isa.tensor_scalar_reduce`.
+> `exponential`,
+> `range_select`,
+> `scalar_tensor_tensor`,
+> `select_reduce`,
+> `tensor_scalar_cumulative`, and
+> `tensor_scalar_reduce`.
 >
+
+**Dynamic access patterns.**
+
+`data`, `operand1` and `dst` may each carry a dynamic access pattern built
+with `nki.language.NkiTensor.ap`, whose `stride` and `count` slots hold a
+`nki.isa.NkiScalar` read at runtime. `operand0` and `reduce_res` must be
+static, with no register-bound `stride` or `count`.
+
+The partition dimension (dim 0) is the exception, and both its `stride` and its
+`count` must be Python `int` values, so put the dynamic slots on a free
+dimension.
 
 - **dst** — the output tile
 - **data** — the input tile
-- **op0** — the first math operator used with operand0 (see [Supported Math Operators for NKI ISA](nki.api.shared.md#nki-aluop) for supported operators)
+- **op0** — the first math operator used with operand0 (see [Supported Math Operators for NKI ISA](nki.api.shared.md#supported-math-operators-for-nki-isa) for supported operators)
 - **operand0** — a scalar constant or a tile of shape `(data.shape[0], 1)`, where data.shape[0]
                 is the partition axis size of the input `data` tile
 - **reverse0** — reverse ordering of inputs to `op0`; if false, `operand0` is the rhs of `op0`;
                  if true, `operand0` is the lhs of `op0`
-- **op1** — the second math operator used with operand1 (see [Supported Math Operators for NKI ISA](nki.api.shared.md#nki-aluop) for supported operators)
+- **op1** — the second math operator used with operand1 (see [Supported Math Operators for NKI ISA](nki.api.shared.md#supported-math-operators-for-nki-isa) for supported operators)
 - **operand1** — a tile with the same size as `data` for element-wise operation
 - **reverse1** — reverse ordering of inputs to `op1`; if false, `operand1` is the rhs of `op1`;
                  if true, `operand1` is the lhs of `op1`
@@ -639,6 +707,7 @@ The Vector Engine maintains internal accumulator registers that can be controlle
                    value after `reduce_cmd` is applied, via a fused non-destructive read out
                    (the accumulator is preserved, so a following DVE reduction continues to accumulate into it).
                    Pass `None` to skip the read out when chaining multiple instructions.
+                   Must be `None` when `op0` or `op1` is a bitvec operator.
 
 ---
 
@@ -668,7 +737,11 @@ Shape and data type constraints:
 3. `src` and `dst` must share the same data type.
 4. `dst`, `predicate`, and a tensor `src` can have at most three free
    dimensions (maximum rank 4, including the partition dimension).
-5. if `src` is a scalar, i.e. a Python `int` or `float`, only the *kind* must match `dst`: a Python `float` requires a float `dst` dtype and a Python `int` requires an integer `dst` dtype. The bit widths need **not** match -- the scalar is materialized in `dst`'s dtype, so e.g. a Python `int` may be copied into an `int8`.
+5. If `src` is a scalar, i.e. a Python `int` or `float`, only the *kind*
+   must match `dst`: a Python `float` requires a float `dst` dtype and a
+   Python `int` requires an integer `dst` dtype. The scalar is materialized
+   in `dst`'s dtype before copying. Integer narrowing retains the low bits,
+   for example, copying `300` into `int8` stores `44`.
 
 **Behavior:**
 
@@ -693,9 +766,19 @@ When operands are manually allocated, their base partitions must satisfy:
   `.indirect()`, `dst`'s `index` starts on the same partition as
   `predicate`'s `index`.
 
-:param `src`: The source tile or number to copy elements from when `predicate` is True
-:param `dst`: The destination tile to copy elements to
-:param `predicate`: A tile that determines which elements to copy
+**Dynamic access patterns.**
+
+`src`, `predicate` and `dst` may each carry a dynamic access pattern
+built with `nki.language.NkiTensor.ap`, whose `stride` and `count`
+slots hold a `nki.isa.NkiScalar` read at runtime.
+
+The partition dimension (dim 0) is the exception, and both its `stride` and its
+`count` must be Python `int` values, so put the dynamic slots on a free
+dimension.
+
+- **src** — The source tile or number to copy elements from when `predicate` is True
+- **dst** — The destination tile to copy elements to
+- **predicate** — A tile that determines which elements to copy
 - **reverse_pred** — A boolean that reverses the effect of `predicate`. Only available when `src` is a scalar.
 
 ---
@@ -725,19 +808,19 @@ rank 5, including the partition dimension).
 
 ### nki.isa.tensor_reduce {#nki-isa-tensor_reduce}
 
-`nki.isa.tensor_reduce(dst, op, data, axis, negate, keepdims, name)`
+`nki.isa.tensor_reduce(dst, op, data, axis, negate, keepdims, name, engine)`
 
 **Engine:** Vector Engine
 
 **Signature:**
 ```python
-isa.tensor_reduce(dst, op, data, axis, negate=False, keepdims=False, name=None)
+isa.tensor_reduce(dst, op, data, axis, negate=False, keepdims=False, name=None, engine=engine.unknown)
 ```
 
-Apply a reduction operation to the free axes of an input `data` tile using Vector Engine.
+Apply a reduction operation to the free axes of an input `data` tile.
 
 The reduction operator is specified in the `op` input field
-(see [Supported Math Operators for NKI ISA](nki.api.shared.md#nki-aluop) for a list of supported reduction operators).
+(see [Supported Math Operators for NKI ISA](nki.api.shared.md#supported-math-operators-for-nki-isa) for a list of supported reduction operators).
 `nisa.tensor_reduce` supports two types of reduction operators: 1) bitvec operators (e.g., bitwise_and, bitwise_or)
 and 2) arithmetic operators (e.g., add, subtract, multiply).
 
@@ -751,23 +834,74 @@ For example, given a 4D tile `(P, D1, D2, D3)`:
 - `axis=(2, 3)` reduces `D2` and `D3`
 - `axis=(1, 2, 3)` reduces `D1`, `D2`, and `D3`
 
-When the reduction `op` is an arithmetic operator, the instruction can also multiply the output reduction
-results by `-1.0` before writing into the output tile, at no additional performance cost. This behavior is
-controlled by the `negate` input field.
+On Vector Engine, when the reduction `op` is an arithmetic operator, the
+instruction can also multiply the output reduction results by `-1.0`
+before writing into the output tile, at no additional performance cost.
+This behavior is controlled by the `negate` input field.
 
 **Memory types.**
 
-Both the input `data` and `dst` tiles can be in SBUF or PSUM.
+Both the input `data` and `dst` tiles can be in SBUF or PSUM on Vector
+Engine. GpSimd requires both tiles in SBUF.
 
 **Data types.**
 
 For bitvec operators, the input/output data types must be integer types and Vector Engine treats
-all input elements as bit patterns without any data type casting. For arithmetic operators,
+all input elements as bit patterns without any data type casting. On Vector Engine, for arithmetic operators,
 the input/output data types can be any supported NKI data types, but the engine automatically casts
 input data types to float32
 and performs the reduction operation in float32 math. The float32 reduction results are cast to the
 data type of `dst`.
-See nki-type-casting for more information about type casting behavior.
+See [Type Casting](nki.api.shared.md#type-casting) for more information about type casting behavior.
+
+On NeuronCore-v3/v4, `engine=nki.isa.engine.gpsimd` supports `nl.add`,
+`nl.multiply`, `nl.minimum`, `nl.maximum`, `nl.abs_min`, and
+`nl.abs_max` with matching `int32` or matching `uint32` input/output
+tiles in SBUF. GpSimd does not support `negate`, tensor indirection, or
+scalar/vector offset indirection for this instruction.
+
+GpSimd performs these reductions without converting the inputs to float32:
+
+- `add` and `multiply` are exact modulo `2**32`. Overflow wraps, and
+  the result is interpreted in the input/output dtype.
+- `minimum` and `maximum` use signed ordering for `int32` and
+  unsigned ordering for `uint32`.
+- For `int32`, `abs_min` and `abs_max` compare signed int32
+  absolute-value keys, where the key wraps on overflow. They return the
+  original signed input value, not its magnitude.
+  In particular, `key(-2**31) = -2**31`; all other keys are
+  `abs(x)`. The accumulator starts with the first real input, and equal
+  keys retain the first original value in reduction order. Thus, for
+  `[-2**31, 1]`, `abs_min` returns `-2**31` and `abs_max` returns
+  `1`. Both operations return `-7` for `[-7, 7]` and preserve a
+  singleton input unchanged.
+- For `uint32` on GpSimd, `abs_min` and `abs_max` are aliases of
+  `minimum` and `maximum`, respectively.
+
+Neither engine supports `int64` or `uint64` input/output tiles for
+`tensor_reduce`.
+
+**Engine selection.**
+
+Omitting `engine` is equivalent to `engine=nki.isa.engine.unknown`.
+The public API resolves automatic selection before dispatching to a
+compiler or simulator backend. On NeuronCore-v3/v4, eligible `int32`
+calls for all six operations above, and eligible `uint32` calls for
+`add`, `multiply`, `minimum`, and `maximum`, select GpSimd.
+Eligibility requires matching input/output dtypes, both tiles in SBUF,
+`negate=False`, and no tensor or scalar/vector offset indirection.
+Other automatic calls use Vector Engine, subject to its existing
+operator, dtype, buffer, and addressing restrictions.
+
+Automatic `uint32` `abs_min` and `abs_max` remain on Vector Engine
+with float32 arithmetic. The unsigned aliases are applied only after
+GpSimd has been selected; request `engine=nki.isa.engine.gpsimd` for
+exact unsigned extrema. Vector `abs_min` and `abs_max` require
+NeuronCore-v4 or later; explicit Vector and automatic unsigned-absolute
+calls are rejected on earlier targets. Vector `add`, `multiply`,
+`minimum`, and `maximum` remain available on NeuronCore-v2/v3/v4.
+Explicit `engine=nki.isa.engine.vector` retains Vector's float32
+arithmetic even for matching `int32` or `uint32` tiles.
 
 **Layout.**
 
@@ -807,17 +941,32 @@ When operands are manually allocated, their base partitions must satisfy:
   `.indirect()`, `dst`'s `index` starts on the same partition as
   `data`'s `index`.
 
+**Dynamic access patterns.**
+
+`data` and `dst` may each carry a dynamic access pattern built with
+`nki.language.NkiTensor.ap`, whose `stride` and `count` slots hold a
+`nki.isa.NkiScalar` read at runtime.
+
+The partition dimension (dim 0) is the exception, and both its `stride` and its
+`count` must be Python `int` values, so put the dynamic slots on a free
+dimension.
+
 - **dst** — output tile of the reduction result
-- **op** — the reduction operator (see [Supported Math Operators for NKI ISA](nki.api.shared.md#nki-aluop) for supported reduction operators)
+- **op** — the reduction operator (see [Supported Math Operators for NKI ISA](nki.api.shared.md#supported-math-operators-for-nki-isa) for supported reduction operators)
 - **data** — the input tile to be reduced
 - **axis** — int or tuple/list of ints. The axis (or axes) along which to reduce;
              must be the last contiguous free dimension(s) ending at the final dim.
              For example, for a 4D tile `(P, D1, D2, D3)`: valid values are
              `(3,)`, `(2, 3)`, or `(1, 2, 3)`. Axis 0 (partition dim) cannot be reduced.
 - **negate** — if True, reduction result is multiplied by `-1.0`;
-               only applicable when op is an arithmetic operator
+               only applicable to arithmetic operators on Vector Engine.
+               Must be False on GpSimd.
 - **keepdims** — If this is set to True, the axes which are reduced are left in the result as dimensions with size one.
                  With this option, the result will broadcast correctly against the input array.
+- **name** — optional instruction name
+- **engine** — keyword-only engine selection. `unknown` preserves automatic
+               selection; `vector` selects Vector Engine; `gpsimd` supports
+               the matching int32/uint32 reductions described above.
 
 ---
 
@@ -849,35 +998,63 @@ When the operators are non-commutative (e.g., subtract), we can reverse ordering
 
 The `tensor_scalar` instruction supports two types of operators: 1) bitvec
 operators (e.g., bitwise_and) and 2) arithmetic operators (e.g., add).
-See [Supported Math Operators for NKI ISA](nki.api.shared.md#nki-aluop) for the full list of supported operators.
+See [Supported Math Operators for NKI ISA](nki.api.shared.md#supported-math-operators-for-nki-isa) for the full list of supported operators.
 The two operators, `op0` and `op1`, in a `tensor_scalar` instruction must be of the same type
 (both bitvec or both arithmetic).
-If bitvec operators are used, the `tensor_scalar` instruction must run on Vector Engine. Also, the input/output
-data types must be integer types, and input elements are treated as bit patterns without any data type casting.
+Bitvec operators run only on Vector Engine, so set `engine` to `nki.isa.engine.vector` or
+`nki.isa.engine.unknown`. `nki.isa.engine.scalar` and `nki.isa.engine.gpsimd` are
+deprecated for bitvec operators: the instruction runs on Vector Engine and NKI gives a
+`DeprecationWarning`. A later release will reject them.
+Bitvec operators treat elements as raw bit patterns,
+and require `data` and `dst` to have the same integer dtype.
 
 If arithmetic operators are used, the `tensor_scalar` instruction can run on Vector or Scalar or GpSimd Engine.
-However, each engine supports limited arithmetic operators (see tbl-aluop). The Scalar Engine on trn2 only
+However, each engine supports limited arithmetic operators (see [Supported Math Operators by NKI ISA](nki.api.shared.md#supported-math-operators-for-nki-isa)). The Scalar Engine on trn2 only
 supports some operator combinations:
 
   - `op0=nl.multiply` and `op1=nl.add`
   - `op0=nl.multiply` and `op1=None`
   - `op0=nl.add` and `op1=None`
 
+The GpSimd Engine supports these arithmetic operators, depending on the NeuronCore version:
+
+  - NeuronCore-v2+: `nl.rsqrt`, only as `op0` with `op1` and `operand1` set to `None`
+  - NeuronCore-v3+: `nl.add` and `nl.multiply`, as `op0` or `op1`
+  - NeuronCore-v4+: `nl.subtract`, `nl.maximum`, `nl.minimum`, `nl.equal`,
+    `nl.greater`, `nl.greater_equal`, `nl.less_equal` and `nl.less`, as `op0` or `op1`
+
+`nl.rsqrt` is only supported on the GpSimd Engine.
+
 Also, arithmetic operators impose no restriction on the data types of input tensor `data` and output tensor `dst`,
 but the operand0 and operand1 (if used) must be float32.
 The compute engine automatically casts `data.dtype` to float32
 and performs the operators in float32 math.
 The float32 computation results are cast to `dst.dtype` at no additional performance cost.
-See nki-type-casting for more information about type casting behavior.
+See [Type Casting](nki.api.shared.md#type-casting) for more information about type casting behavior.
+
+**Integer arithmetic for int32.**
+
+Float32 math cannot represent every int32 value above `2**24` in magnitude.
+When `data` and `dst` are int32 and the operands are integer scalars, these forms use
+32-bit integer math on the GpSimd Engine instead:
+
+  - `op0=nl.multiply` and `op1=nl.add`, or `op0=nl.multiply` and `op1=None`,
+    with `engine` set to `nki.isa.engine.gpsimd` or `nki.isa.engine.unknown`
+  - `op0=nl.add` and `op1=None`, with `engine=nki.isa.engine.gpsimd`. This form
+    requires `operand0` in the int32 range, at most two free dimensions, and no
+    tensor indirection. Otherwise, it uses float32 math.
+
+An explicit `engine=nki.isa.engine.vector` or `engine=nki.isa.engine.scalar` keeps
+float32 math.
 
 **Tensor indirection.**
 
 On NeuronCore-v4 and later, `dst` and `data` support tensor indirection
 (gather/scatter) by passing a view created with `.indirect(index)`. `operand0`
 and `operand1` do **not** support tensor indirection. When tensor indirection is
-used, the operation must run on the Vector, Scalar, or GpSimd engine. Tensor
-indirection is **not** supported when the op matches the int32/uint32
-address-arithmetic pattern (`tensor_scalar_addr`).
+used, pass `engine=nki.isa.engine.vector`, `engine=nki.isa.engine.scalar`, or
+`engine=nki.isa.engine.gpsimd`. Tensor indirection is **not** supported when
+the op matches the int32/uint32 address-arithmetic pattern.
 
 When operands are manually allocated, their base partitions must satisfy:
 
@@ -897,23 +1074,34 @@ The `data` and `dst` tiles can normally have at most three free dimensions
 (maximum rank 4, including the partition dimension). The specialized int32/uint32
 address-arithmetic patterns have a lower limit of two free dimensions (maximum rank 3).
 
+**Dynamic access patterns.**
+
+`data` and `dst` may each carry a dynamic access pattern built with
+`nki.language.NkiTensor.ap`, whose `stride` and `count` slots hold a
+`nki.isa.NkiScalar` read at runtime.
+
+The partition dimension (dim 0) is the exception, and both its `stride` and its
+`count` must be Python `int` values, so put the dynamic slots on a free
+dimension. A tile `operand0` or `operand1` does not support a dynamic access
+pattern.
+
 - **dst** — an output tile of `(data <op0> operand0) <op1> operand1` computation
 - **data** — the input tile
-- **op0** — the first math operator used with operand0 (see [Supported Math Operators for NKI ISA](nki.api.shared.md#nki-aluop) for supported operators).
+- **op0** — the first math operator used with operand0 (see [Supported Math Operators for NKI ISA](nki.api.shared.md#supported-math-operators-for-nki-isa) for supported operators).
 - **operand0** — a scalar constant or a tile of shape `(data.shape[0], 1)`, where data.shape[0]
                 is the partition axis size of the input `data` tile.
                 Must be `None` or `0` when `op0` is a unary operator (e.g., `nl.abs`).
 - **reverse0** — reverse ordering of inputs to `op0`; if false, `operand0` is the rhs of `op0`;
                  if true, `operand0` is the lhs of `op0`
-- **op1** — the second math operator used with operand1 (see [Supported Math Operators for NKI ISA](nki.api.shared.md#nki-aluop) for supported operators);
+- **op1** — the second math operator used with operand1 (see [Supported Math Operators for NKI ISA](nki.api.shared.md#supported-math-operators-for-nki-isa) for supported operators);
             this operator is optional
 - **operand1** — a scalar constant or a tile of shape `(data.shape[0], 1)`, where data.shape[0]
                 is the partition axis size of the input `data` tile
 - **reverse1** — reverse ordering of inputs to `op1`; if false, `operand1` is the rhs of `op1`;
                  if true, `operand1` is the lhs of `op1`
 - **engine** — (optional) the engine to use for the operation: `nki.isa.engine.vector`, `nki.isa.engine.scalar`,
-               `nki.isa.engine.gpsimd` (only allowed for rsqrt) or `nki.isa.engine.unknown` (default, let
-               compiler select best engine based on the input tile shape).
+               `nki.isa.engine.gpsimd` (supports the subset of arithmetic operators listed above) or
+               `nki.isa.engine.unknown` (default, let compiler select best engine based on the input tile shape).
 
 ---
 
@@ -968,6 +1156,8 @@ for i in len(in_tensor):
     - INT32/UINT32 are not supported as input/output dtypes (ISA limitation)
 - `src` and `dst` can have at most three free dimensions (maximum rank 4,
   including the partition dimension)
+- `src` and `dst` must have the same partition dimension size and the same
+  number of elements per partition
 
 **Accumulator behavior:**
 
@@ -979,12 +1169,12 @@ The Vector Engine maintains internal accumulator registers controlled via `reduc
 
 > **Note:**
 > The accumulator registers are shared across Vector Engine accumulation instructions including
-> `~nki.isa.exponential`,
-> `~nki.isa.range_select`,
-> `~nki.isa.scalar_tensor_tensor`,
-> `~nki.isa.select_reduce`,
-> `~nki.isa.tensor_scalar_cumulative`, and
-> `~nki.isa.tensor_scalar_reduce`.
+> `exponential`,
+> `range_select`,
+> `scalar_tensor_tensor`,
+> `select_reduce`,
+> `tensor_scalar_cumulative`, and
+> `tensor_scalar_reduce`.
 >
 
 **Tensor indirection.**
@@ -1004,6 +1194,17 @@ When operands are manually allocated, their base partitions must satisfy:
 - if `dst` uses `.indirect()` and `src` is in PSUM and uses
   `.indirect()`, `dst`'s `index` starts on the same partition as
   `src`'s `index`.
+
+**Dynamic access patterns.**
+
+`src` and `dst` may each carry a dynamic access pattern built with
+`nki.language.NkiTensor.ap`, whose `stride` and `count` slots hold a
+`nki.isa.NkiScalar` read at runtime. A tile `imm0` or `imm1` must be
+static, with no register-bound `stride` or `count`.
+
+The partition dimension (dim 0) is the exception, and both its `stride` and its
+`count` must be Python `int` values, so put the dynamic slots on a free
+dimension.
 
 - **dst** — The destination tensor to write cumulative results to
 - **src** — The source tensor to process
@@ -1033,7 +1234,7 @@ and also a reduction along the free dimension of the `nisa.tensor_scalar` result
 
 Refer to nisa.tensor_scalar for semantics of `data/op0/operand0`.
 Unlike regular `nisa.tensor_scalar` where two operators are supported, only one
-operator is supported in this API. Also, `op0` can only be arithmetic operation in [Supported Math Operators for NKI ISA](nki.api.shared.md#nki-aluop).
+operator is supported in this API. Also, `op0` can only be arithmetic operation in [Supported Math Operators for NKI ISA](nki.api.shared.md#supported-math-operators-for-nki-isa).
 Bitvec operators are not supported in this API.
 
 In addition to nisa.tensor_scalar computation, this API also performs a reduction
@@ -1066,12 +1267,12 @@ The Vector Engine maintains internal accumulator registers that can be controlle
 >
 > **Note:**
 > The accumulator registers are shared across Vector Engine accumulation instructions including
-> `~nki.isa.exponential`,
-> `~nki.isa.range_select`,
-> `~nki.isa.scalar_tensor_tensor`,
-> `~nki.isa.select_reduce`,
-> `~nki.isa.tensor_scalar_cumulative`, and
-> `~nki.isa.tensor_scalar_reduce`.
+> `exponential`,
+> `range_select`,
+> `scalar_tensor_tensor`,
+> `select_reduce`,
+> `tensor_scalar_cumulative`, and
+> `tensor_scalar_reduce`.
 >
 
 **Tensor indirection.**
@@ -1093,9 +1294,20 @@ When operands are manually allocated, their base partitions must satisfy:
   `.indirect()`, `dst`'s `index` starts on the same partition as
   `data`'s `index`.
 
+**Dynamic access patterns.**
+
+`data` and `dst` may each carry a dynamic access pattern built with
+`nki.language.NkiTensor.ap`, whose `stride` and `count` slots hold a
+`nki.isa.NkiScalar` read at runtime.
+
+The partition dimension (dim 0) is the exception, and both its `stride` and its
+`count` must be Python `int` values, so put the dynamic slots on a free
+dimension. `operand0`, `reduce_res` and `reduce_init` do not support a
+dynamic access pattern.
+
 - **dst** — an output tile of `(data <op0> operand0)` computation
 - **data** — the input tile
-- **op0** — the math operator used with operand0 (any arithmetic operator in [Supported Math Operators for NKI ISA](nki.api.shared.md#nki-aluop) is allowed).
+- **op0** — the math operator used with operand0 (any arithmetic operator in [Supported Math Operators for NKI ISA](nki.api.shared.md#supported-math-operators-for-nki-isa) is allowed).
 - **operand0** — a scalar constant or a tile of shape `(data.shape[0], 1)`, where data.shape[0]
                 is the partition axis size of the input `data` tile.
                 Must be `None` or `0` when `op0` is a unary operator (e.g., `nl.abs`).
@@ -1135,12 +1347,15 @@ The two tiles must have the same partition axis size and the same number of elem
 
 The element-wise operator is specified using the `op` field. Valid choices for `op`:
 
-1. Any supported *binary* operator that runs on the Vector Engine. (See [Supported Math Operators for NKI ISA](nki.api.shared.md#nki-aluop) for details.)
+1. Any supported *binary* operator that runs on the Vector Engine. (See [Supported Math Operators for NKI ISA](nki.api.shared.md#supported-math-operators-for-nki-isa) for details.)
 2. `nl.power`. (Which runs on the GpSimd engine.)
 
 For bitvec operators, the input/output data types must be integer types and Vector Engine treats
-all input elements as bit patterns without any data type casting. For arithmetic operators, the behavior
-depends on the data types:
+all input elements as bit patterns without any data type casting. Bitvec operators run only on
+Vector Engine, so set `engine` to `nki.isa.engine.vector` or `nki.isa.engine.unknown`.
+`nki.isa.engine.gpsimd` is deprecated for bitvec operators: the instruction runs on Vector
+Engine and NKI gives a `DeprecationWarning`. A later release will reject it.
+For arithmetic operators, the behavior depends on the data types:
 
 - **Float types**: The engine casts input data types to float32 and performs the element-wise operation
   in float32 math. The float32 results are cast to `dst.dtype` at no additional performance cost.
@@ -1148,11 +1363,11 @@ depends on the data types:
   GpSimd Engine, which uses native integer arithmetic. This ensures exact results for all 32-bit integer
   values. You may override this by passing `engine=nki.isa.engine.vector` explicitly.
 
-See nki-type-casting for more information about type casting behavior.
+See [Type Casting](nki.api.shared.md#type-casting) for more information about type casting behavior.
 
 Since GpSimd Engine cannot access PSUM, the input/output tiles cannot be in PSUM if `op` is `nl.power`.
 Similarly, the automatic GpSimd dispatch for int32/uint32 falls back to Vector Engine when any operand
-resides in PSUM. (See [NeuronCore-v2 Compute Engines](../../architecture/trainium_inferentia2_arch.md#arch-sec-neuron-core-engines) for details.)
+resides in PSUM. (See [NeuronCore-v2 Compute Engines](../../architecture/trainium_inferentia2_arch.md#neuroncore-v2-compute-engines) for details.)
 
 Otherwise, the output tile can be in either SBUF or PSUM.
 However, the two input tiles, `data1` and `data2` cannot both reside in PSUM.
@@ -1173,25 +1388,35 @@ dimensions (maximum rank 4, including the partition dimension).
 
 On NeuronCore-v4 and later, `dst` and `data1` support tensor indirection
 (gather/scatter) by passing a view created with `.indirect(index)`. `data2`
-does **not** support tensor indirection. When tensor indirection is used, the
-operation must run on the Vector or GpSimd engine.
+does **not** support tensor indirection. When tensor indirection is used,
+pass `engine=nki.isa.engine.vector`. Other engines, including the default
+`nki.isa.engine.unknown`, are rejected.
 
-When operands are manually allocated, their base partitions must satisfy:
+When tensor indirection is used and operands are manually allocated, these
+start at partition 0:
 
-- the `index` of every `.indirect()` view starts on a quadrant boundary
-  (a multiple of 32);
-- if `data1` uses `.indirect()`, `data1` starts on the same partition
-  as its `index`;
-- if `dst` uses `.indirect()` and `data1` is in SBUF, `dst`'s
-  `index` starts on the same partition as `data1`;
-- if `dst` uses `.indirect()` and `data1` is in PSUM and uses
-  `.indirect()`, `dst`'s `index` starts on the same partition as
-  `data1`'s `index`.
+- `data1` and `data2` in SBUF, and `data1` in PSUM when it uses
+  `.indirect()`;
+- the `index` of `data1`, when `data1` uses `.indirect()`;
+- the `index` of `dst`, when `dst` uses `.indirect()`. The exception
+  is a `data1` in PSUM that does not use `.indirect()`. Then the
+  `index` of `dst` only has to start on a quadrant boundary (a multiple
+  of 32).
+
+**Dynamic access patterns.**
+
+`data1`, `data2` and `dst` may each carry a dynamic access pattern built
+with `nki.language.NkiTensor.ap`, whose `stride` and `count` slots hold
+a `nki.isa.NkiScalar` read at runtime.
+
+The partition dimension (dim 0) is the exception, and both its `stride` and its
+`count` must be Python `int` values, so put the dynamic slots on a free
+dimension.
 
 - **dst** — an output tile of the element-wise operation
 - **data1** — lhs input operand of the element-wise operation
 - **data2** — rhs input operand of the element-wise operation
-- **op** — a binary math operator (see [Supported Math Operators for NKI ISA](nki.api.shared.md#nki-aluop) for supported operators)
+- **op** — a binary math operator (see [Supported Math Operators for NKI ISA](nki.api.shared.md#supported-math-operators-for-nki-isa) for supported operators)
 - **engine** — (optional) the engine to use for the operation: `nki.isa.engine.vector`, `nki.isa.engine.gpsimd`
                or `nki.isa.engine.unknown` (default, let compiler select best engine based on the input tile shape).
 
@@ -1240,27 +1465,38 @@ The two input tiles, `data0` and `data1` cannot both reside in PSUM. The three l
 The scan operation supported by this API has two programmable
 math operators in `op0` and `op1` fields.
 Both `op0` and `op1` can be any binary arithmetic operator
-supported by NKI (see [Supported Math Operators for NKI ISA](nki.api.shared.md#nki-aluop) for details).
+supported by NKI (see [Supported Math Operators for NKI ISA](nki.api.shared.md#supported-math-operators-for-nki-isa) for details).
 We can optionally reverse the input operands of `op0` by setting `reverse0` to True
 (or `op1` by setting `reverse1`). Reversing operands is useful for non-commutative
 operators, such as subtract.
 
-Input/output data types can be any supported NKI data type (see [Supported Data Types](nki.api.shared.md#nki-dtype)),
+Input/output data types can be any supported NKI data type (see [Supported Data Types](nki.api.shared.md#supported-data-types)),
 but the engine automatically casts input data types to float32
 and performs the computation in float32 math. The float32 computation results are
 cast to `dst.dtype` at no additional performance cost.
-See nki-type-casting for more information about type casting behavior.
+See [Type Casting](nki.api.shared.md#type-casting) for more information about type casting behavior.
 
 The `data0`, `data1`, and `dst` tiles can have at most two free dimensions
 (maximum rank 3, including the partition dimension).
+
+**Dynamic access patterns.**
+
+`data0`, `data1` and `dst` may each carry a dynamic access pattern built with
+`nki.language.NkiTensor.ap`, whose `stride` and `count` slots hold a
+`nki.isa.NkiScalar` read at runtime. A tile `initial` must be static, with
+no register-bound `stride` or `count`.
+
+The partition dimension (dim 0) is the exception, and both its `stride` and its
+`count` must be Python `int` values, so put the dynamic slots on a free
+dimension.
 
 - **dst** — an output tile of the scan operation
 - **data0** — lhs input operand of the scan operation
 - **data1** — rhs input operand of the scan operation
 - **initial** — starting state of the scan; can be a SBUF/PSUM tile with 1 element/partition or a scalar
                     compile-time constant
-- **op0** — a binary arithmetic math operator (see [Supported Math Operators for NKI ISA](nki.api.shared.md#nki-aluop) for supported operators)
-- **op1** — a binary arithmetic math operator (see [Supported Math Operators for NKI ISA](nki.api.shared.md#nki-aluop) for supported operators)
+- **op0** — a binary arithmetic math operator (see [Supported Math Operators for NKI ISA](nki.api.shared.md#supported-math-operators-for-nki-isa) for supported operators)
+- **op1** — a binary arithmetic math operator (see [Supported Math Operators for NKI ISA](nki.api.shared.md#supported-math-operators-for-nki-isa) for supported operators)
 - **reverse0** — reverse ordering of inputs to `op0`; if false, `data0` is the lhs of `op0`;
                if true, `data0` is the rhs of `op0`
 - **reverse1** — reverse ordering of inputs to `op1`; if false, `data1` is the rhs of `op1`;

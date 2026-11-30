@@ -1,0 +1,124 @@
+# SPDX-License-Identifier: Apache-2.0
+# Created by Neuron Agentic Development (NAD)
+"""Speculative-decoding ({{SPEC_METHOD}}) no-recompile test for {{MODEL_TITLE}}.
+
+Cheapest full-model spec gate (max_model_len=256, bs=1, k=3). It covers:
+
+1. The verify graph: decode runs at S_decode = 1 + k instead of 1, which
+   exercises the port's decode attention, reshapes and logits gather at S > 1.
+2. Spec -> non-spec decode: near max_model_len the runner stops proposing and
+   the target runs one token per request. That is another NEFF, and warmup must
+   have compiled it, or fail_on_recompile fires mid-generation.
+
+An isolated VLLM_CACHE_ROOT keeps a warm cache from masking a recompile.
+
+How to run:
+    pytest {{TEST_PATH}} -v -s
+"""
+
+import os
+import tempfile
+
+import pytest
+
+MODEL_ID = "{{HF_MODEL_ID}}"
+SPEC_METHOD = "{{SPEC_METHOD}}"
+DRAFT_ID = {{DRAFT_ID}}  # None: synthetic EAGLE3 head; ignored for "mtp"
+
+# Raise to the port's smallest legal bucket if it has one: multimodal ports check
+# the encoder attention block against the largest token bucket.
+MAX_MODEL_LEN = 256
+NUM_SPEC_TOKENS = 3
+TP_SIZE = {{DEFAULT_TP}}
+
+pytestmark = [pytest.mark.full_model_test, pytest.mark.{{PYTEST_MARKER}}]
+
+
+def _model_checkpoint() -> str:
+    """Checkpoint hook: the port's own resolver if it has one."""
+    from test.vllm_neuron.utils.logit_test_utils import get_model_checkpoint
+
+    return get_model_checkpoint(MODEL_ID)
+
+
+def _draft_checkpoint() -> str:
+    from test.vllm_neuron.utils.logit_test_utils import get_model_checkpoint
+
+    return get_model_checkpoint(DRAFT_ID)
+
+
+@pytest.fixture(scope="module")
+def spec_engine(tmp_path_factory):
+    """Target + draft, with an isolated compile cache."""
+    from vllm import LLM
+
+    model_path = _model_checkpoint()
+    spec = {"method": SPEC_METHOD, "num_speculative_tokens": NUM_SPEC_TOKENS}
+    if SPEC_METHOD != "mtp":
+        if DRAFT_ID is not None:
+            # SpecForge heads need a renamed architecture and the target embedding.
+            from test.utils.eagle3_head_adapter import loadable_head
+
+            head = str(tmp_path_factory.mktemp("eagle3_head"))
+            spec["model"] = loadable_head(_draft_checkpoint(), model_path, head)
+        else:
+            from test.utils.synthetic_eagle3_head import build
+
+            head = str(tmp_path_factory.mktemp("synthetic_eagle3_head"))
+            build(model_path, head, tp=TP_SIZE, draft_vocab=32000, seed=0)
+            spec["model"] = head
+
+    old_cache_root = os.environ.get("VLLM_CACHE_ROOT")
+    os.environ["VLLM_CACHE_ROOT"] = tempfile.mkdtemp(prefix="vllm_test_cache_")
+    try:
+        llm = LLM(
+            model=model_path,
+            tensor_parallel_size=TP_SIZE,
+            max_model_len=MAX_MODEL_LEN,
+            max_num_seqs=1,
+            dtype="bfloat16",
+            enable_prefix_caching=False,
+            speculative_config=spec,
+            {{EXTRA_LLM_KWARGS}}
+            additional_config={
+                "neuron_config": {
+                    {{NEURON_CONFIG_FIELDS}}
+                    "on_device_sampling_config": {"all_greedy": True},
+                    "num_batched_tokens_buckets": [MAX_MODEL_LEN],
+                    "num_seqs_buckets": [1],
+                }
+            },
+        )
+        yield llm
+    finally:
+        if old_cache_root is None:
+            os.environ.pop("VLLM_CACHE_ROOT", None)
+        else:
+            os.environ["VLLM_CACHE_ROOT"] = old_cache_root
+
+
+def test_spec_no_recompile_at_max_model_len(spec_engine):
+    """Generate to max_model_len without recompiling (spec -> non-spec)."""
+    from vllm import SamplingParams
+
+    prompt = "I am gonna keep counting forever, 1 2 3 4 5 "
+    prompt_tokens = len(spec_engine.get_tokenizer().encode(prompt))
+    outputs = spec_engine.generate(
+        [prompt],
+        SamplingParams(max_tokens=MAX_MODEL_LEN - prompt_tokens, temperature=0.0),
+    )
+    assert outputs[0].outputs[0].finish_reason == "length"
+    assert outputs[0].outputs[0].text, "spec decode produced no output text"
+
+
+def test_spec_no_recompile_ignore_eos(spec_engine):
+    """Force generation to max_model_len: draft trimming near the limit."""
+    from vllm import SamplingParams
+
+    outputs = spec_engine.generate(
+        ["Hello"],
+        SamplingParams(
+            max_tokens=MAX_MODEL_LEN, temperature=0.6, top_p=0.9, ignore_eos=True
+        ),
+    )
+    assert outputs[0].outputs[0].finish_reason == "length"

@@ -1,0 +1,41 @@
+[titan] 2026-10-27 11:17:46,217 - root - INFO - MXFP8 tuned matmul configs from json/v3_swap_s02.json on 180 linears
+MXFP8_AUTOTUNE shape=8192x2560x1536 key=4096x2560x1536_dgt_fast_dgt_fast hit=True
+MXFP8_AUTOTUNE shape=8192x1024x2560 key=4096x1024x2560_dgt_fast_dgt_fast hit=True
+MXFP8_AUTOTUNE shape=8192x2560x2432 key=4096x2560x2432_dgt_fast_dgt_fast hit=False
+MXFP8_AUTOTUNE shape=8192x2432x2560 key=4096x2432x2560_dgt_fast_dgt_fast hit=True
+MXFP8_AUTOTUNE shape=8192x2560x9728 key=8192x2560x4864_dgt_fast_pe_wrapx_kbyf hit=False
+MXFP8_AUTOTUNE shape=2560x8192x9728 key=2560x8192x4864_pe_wrapx_kbyf_pe_wrapx_kbyf hit=False
+MXFP8_AUTOTUNE shape=8192x2560x2432 key=4096x2560x2432_dgt_fast_pe_wrapx_kbyf hit=True
+MXFP8_AUTOTUNE shape=2560x8192x2432 key=1280x8192x2432_pe_wrapx_kbyf_pe_wrapx_kbyf hit=True
+MXFP8_AUTOTUNE shape=8192x9728x2560 key=4096x9728x2560_dgt_fast_pe_wrapx_kbyf hit=False
+MXFP8_AUTOTUNE shape=9728x8192x2560 key=4864x8192x2560_pe_wrapx_kbyf_pe_wrapx_kbyf hit=False
+MXFP8_AUTOTUNE shape=8192x2432x2560 key=4096x2432x2560_dgt_fast_pe_wrapx_kbyf hit=True
+MXFP8_AUTOTUNE shape=2432x8192x2560 key=2432x8192x1280_pe_wrapx_kbyf_pe_wrapx_kbyf hit=True
+MXFP8_AUTOTUNE shape=8192x2560x4096 key=4096x2560x4096_dgt_fast_pe_wrapx_kbyf hit=False
+MXFP8_AUTOTUNE shape=2560x8192x4096 key=2560x8192x2048_pe_wrapx_kbyf_pe_wrapx_kbyf hit=False
+MXFP8_AUTOTUNE shape=8192x2560x1024 key=4096x2560x1024_dgt_fast_pe_wrapx_kbyf hit=True
+MXFP8_AUTOTUNE shape=2560x8192x1024 key=1280x8192x1024_pe_wrapx_kbyf_pe_wrapx_kbyf hit=True
+MXFP8_AUTOTUNE shape=8192x6144x2560 key=4096x6144x2560_dgt_fast_pe_wrapx_kbyf hit=False
+MXFP8_AUTOTUNE shape=6144x8192x2560 key=3072x8192x2560_pe_wrapx_kbyf_pe_wrapx_kbyf hit=False
+MXFP8_AUTOTUNE shape=8192x1536x2560 key=4096x1536x2560_dgt_fast_pe_wrapx_kbyf hit=True
+MXFP8_AUTOTUNE shape=1536x8192x2560 key=1536x8192x1280_pe_wrapx_kbyf_pe_wrapx_kbyf hit=True
+[titan] 2026-10-27 11:25:02,200 - root - INFO - [31mstep:  1  [32mloss: 12.42089  [38;2;180;60;0mgrad_norm: 69.1570  [38;2;54;234;195mmemory:  7.03GiB(19.53%)  [34mtps: 5  [36mtflops: 0.15  [35mmfu: 0.02%[39m
+[titan] 2026-10-27 11:25:03,074 - root - INFO - [31mstep:  2  [32mloss:  8.55905  [38;2;180;60;0mgrad_norm: 107.9178  [38;2;54;234;195mmemory:  7.79GiB(21.64%)  [34mtps: 2,358  [36mtflops: 73.99  [35mmfu: 11.71%[39m
+[titan] 2026-10-27 11:25:03,852 - root - INFO - [31mstep:  3  [32mloss: 14.30158  [38;2;180;60;0mgrad_norm: 46.1685  [38;2;54;234;195mmemory:  7.79GiB(21.64%)  [34mtps: 2,645  [36mtflops: 83.01  [35mmfu: 13.13%[39m
+[titan] 2026-10-27 11:25:04,627 - root - INFO - [31mstep:  4  [32mloss: 10.66538  [38;2;180;60;0mgrad_norm: 37.6686  [38;2;54;234;195mmemory:  7.79GiB(21.64%)  [34mtps: 2,655  [36mtflops: 83.33  [35mmfu: 13.19%[39m
+[titan] 2026-10-27 11:25:05,410 - root - INFO - [31mstep:  5  [32mloss:  9.50423  [38;2;180;60;0mgrad_norm: 20.3933  [38;2;54;234;195mmemory:  7.79GiB(21.64%)  [34mtps: 2,631  [36mtflops: 82.55  [35mmfu: 13.06%[39m
+[titan] 2026-10-27 11:25:06,190 - root - INFO - [31mstep:  6  [32mloss:  8.79576  [38;2;180;60;0mgrad_norm: 26.7352  [38;2;54;234;195mmemory:  7.79GiB(21.64%)  [34mtps: 2,638  [36mtflops: 82.80  [35mmfu: 13.10%[39m
+[titan] 2026-10-27 11:25:06,970 - root - INFO - [31mstep:  7  [32mloss:  7.89119  [38;2;180;60;0mgrad_norm: 25.9871  [38;2;54;234;195mmemory:  7.79GiB(21.64%)  [34mtps: 2,638  [36mtflops: 82.77  [35mmfu: 13.10%[39m
+[titan] 2026-10-27 11:25:07,750 - root - INFO - [31mstep:  8  [32mloss:  6.51264  [38;2;180;60;0mgrad_norm: 17.7190  [38;2;54;234;195mmemory:  7.79GiB(21.64%)  [34mtps: 2,638  [36mtflops: 82.79  [35mmfu: 13.10%[39m
+[titan] 2026-10-27 11:25:08,530 - root - INFO - [31mstep:  9  [32mloss:  6.07767  [38;2;180;60;0mgrad_norm: 34.9747  [38;2;54;234;195mmemory:  7.79GiB(21.64%)  [34mtps: 2,646  [36mtflops: 83.02  [35mmfu: 13.14%[39m
+[titan] 2026-10-27 11:25:09,305 - root - INFO - [31mstep: 10  [32mloss:  5.39419  [38;2;180;60;0mgrad_norm: 15.1948  [38;2;54;234;195mmemory:  7.79GiB(21.64%)  [34mtps: 2,653  [36mtflops: 83.26  [35mmfu: 13.17%[39m
+[titan] 2026-10-27 11:25:10,082 - root - INFO - [31mstep: 11  [32mloss:  5.12009  [38;2;180;60;0mgrad_norm: 16.2696  [38;2;54;234;195mmemory:  7.79GiB(21.64%)  [34mtps: 2,653  [36mtflops: 83.24  [35mmfu: 13.17%[39m
+[titan] 2026-10-27 11:25:10,854 - root - INFO - [31mstep: 12  [32mloss:  4.53368  [38;2;180;60;0mgrad_norm: 10.9047  [38;2;54;234;195mmemory:  7.79GiB(21.64%)  [34mtps: 2,666  [36mtflops: 83.66  [35mmfu: 13.24%[39m
+[titan] 2026-10-27 11:25:11,630 - root - INFO - [31mstep: 13  [32mloss:  3.85152  [38;2;180;60;0mgrad_norm:  7.2856  [38;2;54;234;195mmemory:  7.79GiB(21.64%)  [34mtps: 2,652  [36mtflops: 83.23  [35mmfu: 13.17%[39m
+[titan] 2026-10-27 11:25:12,404 - root - INFO - [31mstep: 14  [32mloss:  3.96764  [38;2;180;60;0mgrad_norm: 19.3434  [38;2;54;234;195mmemory:  7.79GiB(21.64%)  [34mtps: 2,665  [36mtflops: 83.63  [35mmfu: 13.23%[39m
+[titan] 2026-10-27 11:25:13,178 - root - INFO - [31mstep: 15  [32mloss:  3.89512  [38;2;180;60;0mgrad_norm: 19.3203  [38;2;54;234;195mmemory:  7.79GiB(21.64%)  [34mtps: 2,657  [36mtflops: 83.38  [35mmfu: 13.19%[39m
+[titan] 2026-10-27 11:25:13,960 - root - INFO - [31mstep: 16  [32mloss:  3.62196  [38;2;180;60;0mgrad_norm:  8.1071  [38;2;54;234;195mmemory:  7.79GiB(21.64%)  [34mtps: 2,632  [36mtflops: 82.60  [35mmfu: 13.07%[39m
+[titan] 2026-10-27 11:25:14,744 - root - INFO - [31mstep: 17  [32mloss:  3.48413  [38;2;180;60;0mgrad_norm:  6.7296  [38;2;54;234;195mmemory:  7.79GiB(21.64%)  [34mtps: 2,627  [36mtflops: 82.43  [35mmfu: 13.04%[39m
+[titan] 2026-10-27 11:25:15,515 - root - INFO - [31mstep: 18  [32mloss:  3.39445  [38;2;180;60;0mgrad_norm:  6.1418  [38;2;54;234;195mmemory:  7.79GiB(21.64%)  [34mtps: 2,669  [36mtflops: 83.75  [35mmfu: 13.25%[39m
+[titan] 2026-10-27 11:25:16,298 - root - INFO - [31mstep: 19  [32mloss:  3.46941  [38;2;180;60;0mgrad_norm:  6.2587  [38;2;54;234;195mmemory:  7.79GiB(21.64%)  [34mtps: 2,626  [36mtflops: 82.42  [35mmfu: 13.04%[39m
+[titan] 2026-10-27 11:25:17,071 - root - INFO - [31mstep: 20  [32mloss:  3.41311  [38;2;180;60;0mgrad_norm:  5.8689  [38;2;54;234;195mmemory:  7.79GiB(21.64%)  [34mtps: 2,663  [36mtflops: 83.56  [35mmfu: 13.22%[39m

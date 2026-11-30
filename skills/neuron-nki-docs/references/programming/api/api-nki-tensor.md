@@ -1,7 +1,7 @@
 # nki.tensor — Tensor Views (NkiTensor methods)
 
 > **Module**: nki.tensor
-> **Methods**: 17
+> **Methods**: 18
 
 ## Overview
 
@@ -11,11 +11,11 @@ View methods on `NkiTensor`. Each returns a new `NkiTensor` view that shares the
 
 ### NkiTensor.ap {#nki-tensor-ap}
 
-`NkiTensor.ap(pattern, offset, scalar_offset, vector_offset, indirect_dim, dtype)`
+`NkiTensor.ap(pattern, offset, scalar_offset, vector_offset, indirect_dim, dtype, partition_axes)`
 
 **Signature:**
 ```python
-NkiTensor.ap(pattern, offset=None, scalar_offset=None, vector_offset=None, indirect_dim=0, dtype=None)
+NkiTensor.ap(pattern, offset=None, scalar_offset=None, vector_offset=None, indirect_dim=0, dtype=None, partition_axes=None)
 ```
 
 Low-level access pattern override (escape hatch).
@@ -24,10 +24,56 @@ Replaces shape and strides with an explicit
 `[[stride, count], ...]` pattern addressing the underlying
 storage directly. Analogous to `torch.as_strided`.
 
-Each `stride` and `count` slot may be a Python `int` or dynamic
-value only known at runtime — `nki.isa.VirtualRegister`. Note
-that when any slot is dynamic, `scalar_offset` /
-`vector_offset` / non-zero `indirect_dim` are not supported.
+Each `stride` and `count` slot may be a Python `int`, or a value
+only known at runtime as an `nki.isa.NkiScalar`.
+
+**Dynamic access patterns.**
+
+A pattern with at least one `NkiScalar` slot is a
+dynamic access pattern. The instruction reads the slot at runtime, so
+one compiled kernel can walk a window whose length or step is only known
+when it runs. The slot must be an `nl.int32`
+`NkiScalar` that is available on all engines, such as
+the result of `nki.isa.scalar_load` with the default `engine`.
+The returned view's `shape` and `strides` hold the
+`NkiScalar` in that slot instead of an `int`.
+A dynamic access pattern requires NeuronCore-v3 or later, on every
+instruction including `nki.isa.dma_copy`.
+
+Only these instructions accept a dynamic access pattern:
+
+- `nki.isa.dma_copy` and `nki.isa.dma_compute`, on any
+  dimension except the innermost (last) one, whose `stride` and
+  `count` must be `int` values.
+- `nki.isa.nc_matmul`, `nki.isa.tensor_tensor`,
+  `nki.isa.tensor_scalar`, `nki.isa.scalar_tensor_tensor`,
+  `nki.isa.tensor_copy`, `nki.isa.tensor_copy_predicated`,
+  `nki.isa.tensor_reduce`, `nki.isa.tensor_scalar_reduce`,
+  `nki.isa.tensor_tensor_scan`,
+  `nki.isa.tensor_scalar_cumulative`, `nki.isa.activation`,
+  `nki.isa.activation_reduce`, `nki.isa.activate2`,
+  `nki.isa.reciprocal`, `nki.isa.dropout`,
+  `nki.isa.max8`, `nki.isa.nc_find_index8`,
+  `nki.isa.range_select`, `nki.isa.select_reduce`,
+  `nki.isa.bn_stats` and `nki.isa.bn_aggr`, on a free
+  dimension only. The partition dimension (dim 0) of every operand keeps
+  `int` slots.
+
+Each instruction's documentation lists which operands may be dynamic
+and any engine or mode that rejects them.
+
+When two operands must hold the same number of elements, such as an
+instruction's input and output, the compiler must prove the counts equal
+without knowing the runtime values. So the products of the `int`
+counts must match, and the dynamic counts must be the same
+`NkiScalar` objects on both operands. Two different
+`NkiScalar` objects count as unequal even when they hold
+the same value, so build every operand's pattern from the same object.
+
+A dynamic access pattern cannot be combined with `vector_offset` or
+with `partition_axes`. The compiler cannot bounds-check a runtime
+`stride` or `count`, so the kernel must keep the access inside the
+tensor.
 
 ```python
 sb = nl.ndarray((128, 32), dtype=nl.float32, buffer=nl.sbuf)
@@ -38,27 +84,56 @@ sb.ap(pattern=[[32, 128], [1, 32]])
 sb.ap(pattern=[[64, 128], [1, 16]], dtype=nl.bfloat16,
       scalar_offset=idx, indirect_dim=1)
 
-# Register-bound stride (dynamic access pattern):
-stride0 = nisa.register_alloc(...)
-count1 = nisa.register_alloc(...)
-sb.ap(pattern=[[stride0, 128], [1, count1]])
+# Register-bound stride and count:
+stride_tile = nl.ndarray((1, 1), dtype=nl.int32, buffer=nl.sbuf)
+count_tile = nl.ndarray((1, 1), dtype=nl.int32, buffer=nl.sbuf)
+stride1 = nisa.scalar_load(stride_tile)
+count1 = nisa.scalar_load(count_tile)
+sb.ap(pattern=[[32, 128], [stride1, count1], [1, 8]])
 
 ```
 
 - **pattern** — list of `[stride, count]` pairs defining the access
-    pattern. Each entry may be `int` or `VirtualRegister`.
+    pattern. Each entry may be an `int` or an `nl.int32`
+    `NkiScalar` available on all engines.
 - **offset** — element offset added to the view's base storage offset.
     When `None` (default), inherits the current view's storage offset
     unchanged. Pass an explicit integer to compose with the base offset
     (e.g. offset=0 keeps the base, offset=N shifts by N additional elements).
 - **scalar_offset** — dynamic scalar index for indirect access, as a
-    1x1 index tensor or an `~nki.isa.NkiScalar`. Must be
+    1x1 index tensor or an `NkiScalar`. Must be
     32-bit when `self` is in SBUF or PSUM; a 64-bit offset is
-    only valid on an HBM operand, where it reaches past 4GB
+    only valid on an HBM operand, where it reaches past 4GB. A
+    `NkiScalar` must be available on all engines.
 - **vector_offset** — per-partition index tensor for indirect access
 - **indirect_dim** — dimension in `self.shape` whose stride scales
     the indirect scalar/vector offset (default 0)
 - **dtype** — reinterpret storage as this dtype (default: tensor's dtype)
+- **partition_axes** — leading pattern rows `[0, 1, ..., n-1]` that
+    jointly form the partition of an SBUF tensor, for a partition
+    that one `[stride, count]` row cannot express. Let `F` be the
+    number of elements per partition (the tensor's free size). The
+    partition index is `sum(step_r / F * i_r)` over these rows. The
+    smallest of their steps must be `F`; the others are multiples
+    of `F` that may leave gaps between groups but not overlap.
+    `None` and `[0]` keep the default (partition is row 0).
+    At least one free row must follow the partition rows. The pattern
+    must use integer `stride` and `count` slots, and the view takes
+    no `scalar_offset`; for a `dma_copy`, put the `scalar_offset`
+    on the HBM operand instead.
+    Only these operands accept a multi-row partition, each with its own
+    rules on the row order and on offsets:
+
+    - the `src` and `dst` of `nki.isa.dma_copy`, to or from
+      an HBM or SBUF tensor, with `dge_mode=nki.isa.dge_mode.hwdge`
+      and no `vector_offset` on either operand. List the rows by
+      descending step when the other operand is in HBM; an SBUF to SBUF
+      copy may list them in any order, which sets the partition walk
+      order. See its *Multi-row partitions* section;
+    - the `src` of `nki.isa.dma_transpose`, with
+      `dge_mode=nki.isa.dge_mode.hwdge` and no `vector_offset`. Its
+      first row must be `[F, n]` with `n` in `{2, 4, 8, 16}`. See
+      its *Multi-row partition src* section.
 **Returns:** new `NkiTensor` with the explicit access pattern
 
 ---
@@ -190,13 +265,24 @@ TI allows reading or writing a column of data at given free-dimension
 offsets across contiguous partition dimensions. Can be used as input
 (gather) or output (scatter) in nisa operations.
 
-Offsets are stored in a snake pattern across partition groups: offset i
-comes from `index[i % G, i // G]` where G is the group size (16 for
-vector/scalar/gpsimd engines, 32 for tensor engine).
+Each group of 16 partitions reads its own rows of `index`: offset i of
+group g comes from `index[16 * g + i % 16, i // 16]`. On the Tensor
+Engine, every group must use the same offsets, so the rows of `index`
+must repeat every 16 partitions. See [NKI Tensor Indirection](../../deep-dives/nki-tensor-indirection.md#nki-tensor-indirection).
 
-- **index** — SBUF tensor containing free-dimension offsets, shape `(P, K)`
-    where `P == self.shape[0]`.
-- **num_elem** — number of offsets to use. Defaults to `index.size`.
+The returned view cannot be indexed or assigned through, sliced,
+selected, broadcast, reshaped (`expand_dim`, `squeeze_dim`,
+`reshape_dim`, `reshape`), passed to `ap` or viewed as a
+dtype of a different size. Select partitions by slicing the data and
+index tensors before calling `indirect`, choose the gathered
+elements through `index` and `num_elem`, or `tensor_copy`
+between the view and a tile.
+
+- **index** — SBUF tensor of `uint16` free-dimension offsets, shape `(P, K)`
+    where `P == self.shape[0]` and `P` is a multiple of 16. `index` must
+    be contiguous.
+- **num_elem** — number of offsets to use, at most `16 * K`. Defaults to
+    `16 * K`, every cell of the index rows of one partition group.
 **Returns:** new `NkiTensor` view with TI attached. Output shape is
     `(P, num_elem)`.
 
@@ -301,6 +387,22 @@ t.rearrange(('b', ('h', 'w')), ('b', 'w', 'h'), {'h': 4})
 - **dst_pattern** — destination dimension pattern (same dimension names)
 - **fixed_sizes** — dict mapping dimension names to known sizes (for -1 inference)
 **Returns:** new `NkiTensor` view with rearranged dimensions
+
+---
+
+### NkiTensor.reinterpret_cast {#nki-tensor-reinterpret_cast}
+
+`NkiTensor.reinterpret_cast(dtype)`
+
+**Signature:**
+```python
+NkiTensor.reinterpret_cast(dtype)
+```
+
+Alias for `view`.
+
+- **dtype** — target NKI dtype to reinterpret as
+**Returns:** new `NkiTensor` view with the adjusted dtype and shape
 
 ---
 

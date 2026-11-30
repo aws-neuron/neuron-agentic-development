@@ -54,6 +54,19 @@ Accuracy is validated using the built-in vLLM-Neuron Tier 2 logit validation fra
 
 **Status**: TBD
 
+## Disaggregated Inference (DI)
+
+**Feasibility (D0)**: TBD — supported / unsupported (reason); TPs where per-rank page bytes are uniform (K4): TBD
+
+If D0 is unsupported, set every rung below to `N/A (DI unsupported: <rule>)` and generate no DI files.
+
+| Rung | Topology | TP | Result |
+|---|---|---|---|
+| D1 colocated smoke | 1P1D, one node | TBD | TBD (NIXL transfer seen in the decode log; output matches the colocated run) / N/A (one engine needs more than one node) |
+| D2 colocated logit validation | 1P1D, one node, `mpirun -n 2` | TBD | TBD (sigma per top-k) / N/A |
+| D3 multi-node | 1P1D, (1+1) × nodes per engine | TBD | TBD (job, transfers, sigma) / not run (failure signature + preflight output) |
+| D4 throughput (optional) | xPyD, one node | TBD | TBD |
+
 ## Notes
 
 - {{NOTES}}

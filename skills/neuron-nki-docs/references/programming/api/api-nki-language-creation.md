@@ -57,7 +57,7 @@ to select from the free dimension of data.
 - **data** — input tensor to gather from.
 - **indices** — indices to gather.
 - **axis** — axis along which to gather.
-- **dtype** — (optional) data type to cast the output type to (see [Supported Data Types](nki.api.shared.md#nki-dtype) for more information); if not specified, it will default to be the same as the data type of the input tile.
+- **dtype** — (optional) data type to cast the output type to (see [Supported Data Types](nki.api.shared.md#supported-data-types) for more information); if not specified, it will default to be the same as the data type of the input tile.
 **Returns:** gathered tensor.
 
 Examples:
@@ -91,7 +91,7 @@ Load a tensor from device memory (HBM) into on-chip memory (SBUF).
 >
 
 - **src** — HBM tensor to load the data from.
-- **dtype** — (optional) data type to cast the output type to (see [Supported Data Types](nki.api.shared.md#nki-dtype) for more information); if not specified, it will default to be the same as the data type of the input tile.
+- **dtype** — (optional) data type to cast the output type to (see [Supported Data Types](nki.api.shared.md#supported-data-types) for more information); if not specified, it will default to be the same as the data type of the input tile.
 **Returns:** a new tile on SBUF with values from `src`.
 
 ---
@@ -113,18 +113,18 @@ Load a tensor from device memory (HBM) and 2D-transpose the data before storing 
 >
 
 - **src** — HBM tensor to load the data from.
-- **dtype** — (optional) data type to cast the output type to (see [Supported Data Types](nki.api.shared.md#nki-dtype) for more information); if not specified, it will default to be the same as the data type of the input tile.
+- **dtype** — (optional) data type to cast the output type to (see [Supported Data Types](nki.api.shared.md#supported-data-types) for more information); if not specified, it will default to be the same as the data type of the input tile.
 **Returns:** a new tile on SBUF with values from `src` 2D-transposed.
 
 ---
 
 ### nki.language.ndarray {#nki-language-ndarray}
 
-`nki.language.ndarray(shape, dtype, buffer, name, address)`
+`nki.language.ndarray(shape, dtype, buffer, name, address, prefetch)`
 
 **Signature:**
 ```python
-language.ndarray(shape, dtype, buffer=sbuf, name='', address=None)
+language.ndarray(shape, dtype, buffer=sbuf, name='', address=None, prefetch=False)
 ```
 
 Create a new tensor of given shape and dtype on the specified buffer.
@@ -136,6 +136,11 @@ Create a new tensor of given shape and dtype on the specified buffer.
 - **address** — optional memory address. For SBUF/PSUM this is a 2-tuple
     `(partition_offset, free_offset)`; for HBM it is a 1-tuple
     `(free_offset,)`.
+- **prefetch** — mark the tensor as a DMA prefetch tensor, kept apart from
+    compute tensors in SBUF; see [prefetch_auto](../../deep-dives/nki-compile-config.md#prefetch_auto).
+    `False` (the default) does not exclude a tensor that the compiler
+    treats as prefetch on its own. SBUF only; cannot be combined with
+    `address`.
 **Returns:** a new `NkiTensor` allocated on the buffer.
 
 ---
@@ -185,7 +190,7 @@ Values are sampled from a uniform distribution between 0 and 1.
 >
 
 - **shape** — the shape of the tensor.
-- **dtype** — the data type of the tensor (see [Supported Data Types](nki.api.shared.md#nki-dtype) for more information).
+- **dtype** — the data type of the tensor (see [Supported Data Types](nki.api.shared.md#supported-data-types) for more information).
 - **buffer** — the specific buffer (ie, sbuf, psum, hbm), defaults to sbuf.
 - **name** — the name of the tensor, used in scheduling.
 **Returns:** a new `NkiTensor` allocated on the buffer with random values.
@@ -225,7 +230,7 @@ end-to-end on hardware.
 
 - **constant** — the constant data. Can be a numpy array or a file path
     to a `.npy` file.
-**Returns:** an NkiTensor in shared_hbm containing the constant data.
+**Returns:** a NkiTensor in shared_hbm containing the constant data.
 
 ---
 
@@ -238,7 +243,9 @@ end-to-end on hardware.
 language.store(dst, value)
 ```
 
-Store into a tensor on device memory (HBM) from on-chip memory (SBUF).
+Store into a tensor on device memory (HBM) from on-chip memory (SBUF or PSUM).
+
+PSUM inputs are copied to SBUF before storing to HBM.
 
 > **Warning:**
 >
@@ -246,7 +253,7 @@ Store into a tensor on device memory (HBM) from on-chip memory (SBUF).
 >
 
 - **dst** — HBM tensor to store the data into.
-- **value** — an SBUF tile that contains the values to store.
+- **value** — an SBUF or PSUM tile that contains the values to store.
 
 ---
 

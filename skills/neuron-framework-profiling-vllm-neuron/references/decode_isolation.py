@@ -23,6 +23,13 @@ Do NOT pick this up front from the threshold above. ITL is not known before the 
 the fallback is automatic, and pre-empting it means no capture is ever attempted on the
 configuration that was actually pinned.
 
+NEVER ON A SERVER THAT ALREADY HAS A KV CONNECTOR. The bench connector REPLACES
+kv_transfer_config. On a disaggregated decode server, that removes the real connector
+(e.g. NIXL): the server stops receiving KV from its prefill peers, and the trace
+shows a synthetic workload. A decode-role server is already decode-only, so isolation
+has nothing to add there. inject_isolation raises KvConnectorConfigured instead. For
+those deployments see serve_profiling.md, "Profiling a DI deployment".
+
 THE KV IS NEVER FILLED. `_fill_blocks` is a no-op because host-side KV writes fail on
 Neuron, so decode runs against uninitialised KV and the logits are garbage. Irrelevant
 for a profile or for throughput -- the fixed-shape decode NEFF does the same compute
@@ -49,12 +56,12 @@ from profile_run import (
     _log,
     arm_decode,
     check_capabilities,
-    emit_manifest,
+    check_effective_serve,
+    close_run,
     emit_run_spec,
     launch_server,
     profile_files,
     summarize_results,
-    teardown,
     validate_capture,
     wait_ready,
 )
@@ -77,8 +84,32 @@ ISOLATION_KV_TRANSFER_CONFIG = {
 DECODE_ONLY_MARKERS = ("Skipping prefill warmup", "kv_role=kv_consumer")
 
 
+class KvConnectorConfigured(RuntimeError):
+    """serve_config already carries a real KV connector; isolation would replace it."""
+
+
+def existing_kv_connector(cfg: dict):
+    """The configured connector name, unless it is the isolation bench connector itself."""
+    existing = cfg["SERVE_CONFIG"].get("kv_transfer_config") or {}
+    name = existing.get("kv_connector") if isinstance(existing, dict) else str(existing)
+    if name and name != ISOLATION_KV_TRANSFER_CONFIG["kv_connector"]:
+        return name
+    return None
+
+
 def inject_isolation(cfg: dict) -> None:
-    """Add the decode-only connector to serve_config, in place."""
+    """Add the decode-only connector to serve_config, in place.
+
+    Refuses when another KV connector is configured (e.g. NIXL on a DI decode server).
+    """
+    name = existing_kv_connector(cfg)
+    if name:
+        raise KvConnectorConfigured(
+            f"decode isolation: serve_config already has kv_transfer_config "
+            f"(kv_connector={name!r}). Replacing it would cut this server off from its KV "
+            "peers and profile a synthetic workload. Profile the role's own server "
+            "instead: serve_profiling.md, 'Profiling a DI deployment'."
+        )
     cfg["SERVE_CONFIG"]["kv_transfer_config"] = dict(ISOLATION_KV_TRANSFER_CONFIG)
 
 
@@ -116,10 +147,12 @@ def capture(cfg: dict) -> int:
         "markers_found": [],
     }
     _log(f"booting DECODE-ONLY server, log={cfg['SERVE_LOG']}")
+    primary = None
     try:
         launch_server(cfg)
         wait_ready(cfg)
         _log("READY")
+        check_effective_serve(cfg)
         evidence["markers_found"] = confirm_decode_only_server(cfg)
         # Reused unchanged: with no prefill anywhere, the trigger it waits for is
         # trivially true, so arming is immediate instead of racy.
@@ -127,9 +160,9 @@ def capture(cfg: dict) -> int:
         validate_capture(cfg)
         summarize_results(cfg)
         return 0
+    except BaseException as error:
+        primary = error
+        raise
     finally:
         write_json(Path(cfg["PROFILE_DIR"]) / "decode_isolation.json", evidence)
-        try:
-            emit_manifest(cfg)
-        finally:
-            teardown(cfg)
+        close_run(cfg, primary)  # never lets a cleanup failure mask the capture's own
