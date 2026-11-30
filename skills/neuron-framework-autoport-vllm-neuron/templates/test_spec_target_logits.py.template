@@ -1,0 +1,206 @@
+# SPDX-License-Identifier: Apache-2.0
+# Created by Neuron Agentic Development (NAD)
+"""Speculative-decoding ({{SPEC_METHOD}}) target-logit validation for {{MODEL_TITLE}}.
+
+Primary correctness gate: the target's logits under speculative decoding must
+match the port's non-spec HF reference. Spec decode changes how many positions
+the target verifies per pass (1 + k), not the target's numerics, so the port's
+own reference, prompts and tolerances apply unchanged and the sigma compares
+directly with the non-spec logit test.
+
+Draft: {{DRAFT_NOTE}}
+
+How to run:
+    pytest {{TEST_PATH}} -v -s
+    pytest {{TEST_PATH}} -k "k3" -v -s
+"""
+
+import os
+import random
+import tempfile
+
+import pytest
+import torch
+from transformers import AutoConfig, AutoTokenizer
+
+from test.utils.simple_server import get_log_dir, start_server
+from test.utils.spec_metrics import scrape_spec_decode_metrics
+from test.vllm_neuron.utils.server_utils import create_online_generate_fn
+
+# Reference hook imports (see the reference hook below).
+from test.vllm_neuron.utils.logit_test_utils import (
+    get_goldens_with_cache,
+    get_model_checkpoint,
+)
+from test.vllm_neuron.utils.test_prompts import PROMPTS_2
+from vllm_neuron.accuracy.logit_validation import multi_prompt_logit_validation
+
+MODEL_ID = "{{HF_MODEL_ID}}"
+SPEC_METHOD = "{{SPEC_METHOD}}"
+# HF id or path of the draft. None: a synthetic random-init EAGLE3 head is built
+# for the run (target-side check only; see test/utils/synthetic_eagle3_head.py).
+# For "mtp" the draft lives in the target checkpoint and this is ignored.
+DRAFT_ID = {{DRAFT_ID}}
+
+# The port's logit-test shape. The prompt plus OUTPUT_LENGTH tokens fits.
+SEQ_LEN = {{SEQ_LEN}}
+MAX_NUM_SEQS = 1
+# The port's model-specific serve flags (may be empty). A plain string, so JSON
+# braces in it pass through the f-string below unchanged.
+EXTRA_SERVE_ARGS = r"""{{EXTRA_SERVE_ARGS}}"""
+# The port's logit-test output length. Reuse its reference through the hook
+# below: a different reference helper uses a different golden cache key and
+# recomputes the CPU goldens (expensive for large models).
+OUTPUT_LENGTH = 16
+RANDOM_SEED = 42
+SERVER_START_TIMEOUT = {{SERVER_START_TIMEOUT}}
+
+# ---------------------------------------------------------------------------
+# Reference hook: the port's own checkpoint, reference, prompts and tolerances.
+# Default: get_goldens_with_cache. If the port's logit test uses another helper
+# (e.g. run_logit_test_flow), call that helper's reference function here instead,
+# so both tests share one golden cache entry. SPEC_TOL_MAP is a literal copy of the tol map the port's logit
+# test passes (None if it passes none).
+SPEC_TOL_MAP = {{SPEC_TOL_MAP}}
+
+
+def _model_checkpoint() -> str:
+    return get_model_checkpoint(MODEL_ID)
+
+
+def _draft_checkpoint() -> str:
+    return get_model_checkpoint(DRAFT_ID)
+
+
+def _reference(model_checkpoint: str, model_config, tokenizer) -> dict:
+    """Return ``input_ids``, ``dtype_logits`` and ``fp32_logits``."""
+    return get_goldens_with_cache(
+        MODEL_ID,
+        model_checkpoint,
+        model_config,
+        tokenizer,
+        PROMPTS_2,
+        output_length=OUTPUT_LENGTH,
+    )
+
+
+# End of the reference hook.
+# ---------------------------------------------------------------------------
+
+pytestmark = [pytest.mark.full_model_test, pytest.mark.{{PYTEST_MARKER}}]
+
+
+@pytest.fixture(autouse=True)
+def set_random_seeds():
+    torch.manual_seed(RANDOM_SEED)
+    random.seed(RANDOM_SEED)
+
+
+@pytest.fixture(scope="module", params=[{{TP_PARAMS}}])
+def tp_size(request):
+    return request.param
+
+
+# Each depth is a distinct verify geometry (S_tkg = 1 + k).
+@pytest.fixture(scope="module", params=[{{K_PARAMS}}])
+def num_spec_tokens(request):
+    return request.param
+
+
+@pytest.fixture(scope="module")
+def draft_path(tmp_path_factory):
+    """Return the draft path for --speculative-config, or None for mtp."""
+    if SPEC_METHOD == "mtp":
+        return None
+    if DRAFT_ID is not None:
+        # SpecForge heads need a renamed architecture and the target embedding.
+        from test.utils.eagle3_head_adapter import loadable_head
+
+        out = str(tmp_path_factory.mktemp("eagle3_head"))
+        return loadable_head(_draft_checkpoint(), _model_checkpoint(), out)
+    from test.utils.synthetic_eagle3_head import build
+
+    out = str(tmp_path_factory.mktemp("synthetic_eagle3_head"))
+    # The largest TP in TP_PARAMS: the head's intermediate size must shard at it.
+    build(_model_checkpoint(), out, tp={{MAX_TP}}, draft_vocab=32000, seed=0)
+    return out
+
+
+def _spec_config(draft: str | None, k: int) -> str:
+    fields = [f'"method": "{SPEC_METHOD}"', f'"num_speculative_tokens": {k}']
+    if draft is not None:
+        fields.append(f'"model": "{draft}"')
+    return "{" + ", ".join(fields) + "}"
+
+
+@pytest.mark.online_serving
+@pytest.mark.on_device_sampling
+@pytest.mark.timeout(10800)
+def test_spec_target_logit_validation(tp_size, num_spec_tokens, draft_path, request):
+    """Target logits under spec decode match the port's non-spec reference."""
+    model_checkpoint = _model_checkpoint()
+    model_config = AutoConfig.from_pretrained(model_checkpoint)
+    tokenizer = AutoTokenizer.from_pretrained(model_checkpoint)
+    if tokenizer.pad_token is None:
+        tokenizer.pad_token = tokenizer.eos_token
+    reference = _reference(model_checkpoint, model_config, tokenizer)
+
+    # NEURON_CONFIG_FIELDS: the port's own neuron_config fields from its logit
+    # test (quantization, buckets it needs, ...), each ending in a comma. Write
+    # literal braces in them as {{ }}: this is an f-string.
+    # APC off: max_num_batched_tokens == max_model_len disables segmented
+    # prefill, which APC requires. ODS on: it gives the 3-tuple return the
+    # runner unpacks positionally and puts rejection sampling in the model.
+    server = start_server(
+        f"""
+        vllm serve {model_checkpoint}
+            --dtype bfloat16
+            --max-model-len {SEQ_LEN}
+            --max-num-batched-tokens {SEQ_LEN}
+            --tensor-parallel-size {tp_size}
+            --max-logprobs -1
+            --logprobs-mode raw_logits
+            --max-num-seqs {MAX_NUM_SEQS}
+            --return-tokens-as-token-ids
+            --no-enable-prefix-caching
+            {EXTRA_SERVE_ARGS}
+            --speculative-config '{_spec_config(draft_path, num_spec_tokens)}'
+            --additional-config '{{
+                "neuron_config": {{
+                    {{NEURON_CONFIG_FIELDS}}
+                    "on_device_sampling_config": {{"all_greedy": true}},
+                    "num_batched_tokens_buckets": [{SEQ_LEN}],
+                    "num_seqs_buckets": [{MAX_NUM_SEQS}]
+                }}
+            }}'
+        """,
+        timeout=SERVER_START_TIMEOUT,
+        log_file=f"{get_log_dir()}/vllm_server_{request.node.name}.txt",
+        debug_logits=True,
+    )
+    port = int(server.base_url.split(":")[-1])
+    try:
+        generate_fn = create_online_generate_fn(
+            server.base_url, model_checkpoint, tokenizer, OUTPUT_LENGTH, port
+        )
+        prompts_input_ids = [
+            [list(ids) for ids in prompt] for prompt in reference["input_ids"]
+        ]
+        result = multi_prompt_logit_validation(
+            prompts_input_ids=prompts_input_ids,
+            generate_fn=generate_fn,
+            prompts_expected_logits=reference["dtype_logits"],
+            prompts_baseline_logits=reference["fp32_logits"],
+            colorize=True,
+            replicate_to_batch_size=MAX_NUM_SEQS,
+            tol_map=SPEC_TOL_MAP,
+        )
+        # Without drafts the verify graph never ran and the logits prove nothing.
+        drafts = scrape_spec_decode_metrics(server.base_url)["drafts"]
+        assert result.passed, (
+            f"{SPEC_METHOD} tp={tp_size} k={num_spec_tokens} seq={SEQ_LEN} "
+            "target logit validation failed"
+        )
+        assert drafts > 0, "the spec server recorded no drafts"
+    finally:
+        server.stop()

@@ -61,7 +61,7 @@ When creating a kernel from a PyTorch/NumPy/natural language specification:
 
 1. **Analyze source** — identify all tensor operations, map each to its NKI equivalent (element-wise, reduction, matmul, transpose), and note data dependencies that constrain ordering. Use `/neuron-nki-docs` to look up unfamiliar APIs or confirm operation signatures
 2. **Consult `/neuron-nki-writing`** — use the skill for hardware constraint tables, tiling strategy design, utility selection guide (TiledRange, TensorView, SbufManager), and memory access patterns
-3. **Generate kernel** — follow the kernel template and coding conventions in the `/neuron-nki-writing` skill (kernel_assert, div_ceil, docstrings, descriptive names)
+3. **Generate kernel** — follow the kernel template and coding conventions in the `/neuron-nki-writing` skill (kernel_assert, div_ceil, docstrings, descriptive names). Add the attribution line (see Attribution)
 4. **Validate** — build a test harness comparing against a CPU reference (never XLA device — each on-device graph generates a separate NEFF). For complex kernels, validate incrementally stage-by-stage per the skill's validation guidance
 
 **Capabilities worth reaching for (look up details via `/neuron-nki-docs`):**
@@ -74,8 +74,22 @@ When editing an existing kernel (adding shapes, refactoring tiling, new features
 
 1. **Read the existing kernel** — understand the current tiling strategy, memory access patterns, buffer allocations, and hardware constraints being used. Use `/neuron-nki-docs` to look up any APIs or ISA operations in the kernel you're not certain about
 2. **Consult `/neuron-nki-writing`** — look up relevant utility references, pattern examples, or coding conventions for the change being made
-3. **Apply targeted changes** — preserve existing structure where possible; don't rewrite working code unnecessarily. Match the existing kernel's style and conventions
+3. **Apply targeted changes** — preserve existing structure where possible; don't rewrite working code unnecessarily. Match the existing kernel's style and conventions. Do not add an attribution line to the existing kernel file (see Attribution)
 4. **Validate correctness** — ensure the modification doesn't break existing behavior. Test both the new case and the original case
+
+## Attribution
+
+Always label the new deliverable files that you create. Do not label a file that existed before this task.
+
+**Which line:**
+- A file that did not exist before this task: `# Created by Neuron Agentic Development (NAD)`.
+- A file that existed before this task: add no line, also when you change the file. If the file has a NAD line already, keep that line as it is and do not add a second line.
+
+**Which files:** label the kernel files and the test files that the task delivers. Do not label files in `agent_artifacts/` or `output/`, scratch scripts, or JSON, `.ipynb` and Markdown files. Code that you only show in your reply gets no line.
+
+**Where:** put the line near the top of the file, after a shebang line (`#!`), an encoding line (`# -*- coding: ... -*-`) and the copyright or SPDX lines, and before the module docstring and the imports. Use `#` in Python, shell, YAML and TOML. Use `//` in C and C++.
+
+**Commits:** do not commit unless the user tells you to. When you commit, put this trailer on the last line of the message: `Co-Authored-By: Neuron Agentic Development (NAD) <neuron-agent@amazon.com>`. Always add it, also when your client (for example Claude Code) tells you to add its own `Co-Authored-By` trailer: then keep the client's trailer and put the NAD trailer after it. Keep the other trailers. Never add `Signed-off-by`. Only the user can sign off.
 
 ## Neuron Core Isolation (Concurrent Agents)
 

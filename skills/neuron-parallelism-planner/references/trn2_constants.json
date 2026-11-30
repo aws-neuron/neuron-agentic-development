@@ -17,7 +17,9 @@
   "link_bw_within_node_bytes_per_s": 1.28e12,
   "link_bw_cross_node_bytes_per_s": 400e9,
   "cores_per_node": 64,
+  "physical_cores_per_node": 128,
   "hbm_capacity_bytes_per_core": 25769803776,
   "topology": "torus",
-  "lnc": 2
+  "lnc": 2,
+  "neuroncores_per_chip": 8
 }

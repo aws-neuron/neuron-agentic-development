@@ -22,5 +22,15 @@
   "neff_hashes": [
     "94d0d6227a3b1ad1b7cdfbf2c0af3a94"
   ],
+  "target_neff_hash": null,
+  "capture_context": {
+    "profiler_config": {"delay_iterations": 0, "max_iterations": 2},
+    "activities": ["device_profile", "system_profile"],
+    "neuron_cores": [0],
+    "profiler_buffer_env": {},
+    "kv_connector": null,
+    "kv_role": null,
+    "serving_config_changed_for_profiling": false
+  },
   "bench_result_json": "/mnt/data/gemma4_tp16_decode_autobridge/agent_artifacts/profiles/decode_c16_skilltest/bench_c16.json"
 }

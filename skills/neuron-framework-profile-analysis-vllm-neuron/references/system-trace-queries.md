@@ -12,7 +12,7 @@ distinguish between different compiled graphs.
 import json
 from itertools import groupby
 
-events = pd.read_parquet(f"{sys_d}/SystemProfileEvents.parquet")
+events = read_table(sys_d, "SystemProfileEvents")   # read_table: SKILL.md Step 2
 nc_exec = events[events['name'] == 'nc_exec_running'].copy()
 nc_exec['model_id'] = nc_exec['extra_attributes_json'].apply(
     lambda x: json.loads(x).get('model_id') if pd.notna(x) else None)
@@ -95,7 +95,7 @@ steady-state `nc_exec_running` window and overlap-merge their intervals (they ma
 small ops).
 
 ```python
-ev = pd.read_parquet(f"{sys_d}/SystemProfileEvents.parquet")
+ev = read_table(sys_d, "SystemProfileEvents")
 
 # One steady-state device-execution window (exclude warmup/compile outliers)
 nc = ev[(ev.name == 'nc_exec_running') & (ev.trace_event_source == 'neuron_hw')].copy()
@@ -138,8 +138,8 @@ and `CcInstruction` tables. Measure the merged-interval overlap:
 
 ```python
 d = f"{NE}/<neff_device_profile>@latest"
-inst = pd.read_parquet(f"{d}/Instruction.parquet")
-cc   = pd.read_parquet(f"{d}/CcInstruction.parquet")
+inst = read_table(d, "Instruction")
+cc   = read_table(d, "CcInstruction")
 te   = inst[inst.engine == 'Tensor']
 
 def merge(iv):
@@ -210,15 +210,24 @@ for real on `generic-encoder-only-model` TP=16.
 **(1) Exclude warmup / compile execs before any steady-state stat.** The first several
 `nc_exec_running` events per `model_id` include compilation, cache population, and cold
 DMA — they are multi-second or high-variance and will inflate a naive mean. Drop them
-before computing mean/median/percentiles. A robust filter is either "drop the first N per
-group" or "keep only rows within a sane duration band":
+before computing mean/median/percentiles. Which filter to use depends on the length of the
+capture:
+
+- **Long session traces** (warmup + benchmark recorded, tens of execs per `model_id`): drop
+  the first N per group, or keep only rows within a duration band.
+- **Short `max_iterations`-bounded captures** (the isolation recipes record 2-5 execs):
+  **do not drop by count.** Dropping 3 leaves nothing. Classify each exec with
+  `capture_checks.cold_capture_verdict` (profiling skill), which rejects cold and
+  truncated executions; fewer than 2 accepted means re-capture. See
+  [analysis_multinode.md §2](analysis_multinode.md#2-accept-complete-warm-executions).
 
 ```python
 nc['dur_ms'] = nc.duration_ns / 1e6
-# per-model_id, drop the first 3-12 execs (warmup) then take steady state:
+# LONG session traces only: per-model_id, drop the first 3-12 execs (warmup):
 steady = nc.sort_values('start_ts').groupby('model_id').apply(
     lambda g: g.iloc[3:]).reset_index(drop=True)
 # or band-filter around the expected device time to exclude cold outliers.
+# SHORT captures: classify by signature (capture_checks.cold_capture_verdict), never iloc[3:].
 ```
 Report **median** alongside mean — a large mean-vs-median gap is the tell that warmup
 (or a straggler rank) is still in the sample.
@@ -227,9 +236,13 @@ Report **median** alongside mean — a large mean-vs-median gap is the tell that
 The trace holds one set of events per rank (`worker_gid` / `process_id` / `nc_idx`).
 Overlap-merging `cc_running` across *all* ranks at once double-counts collectives and
 inflates the fraction; naively averaging `nc_exec_running` across ranks mixes a straggler
-rank into the number. Compute the per-exec breakdown on a **single** `worker_gid` (rank 0
-is fine — all ranks are equivalent for a symmetric TP graph), then, if you want an
-all-rank view, report the distribution across ranks rather than a blended pool:
+rank into the number. Compute the per-exec breakdown on a **single** `worker_gid`. Rank 0 is a fine proxy
+for **compute** in a symmetric TP graph whose collectives stay within one node. It is
+**not** a proxy for **collective wait** once collectives cross nodes: the first
+cross-node collective absorbs launch skew, and it does so differently on each rank. For
+those graphs, report per-rank collective wait and the late rank
+([analysis_multinode.md §3](analysis_multinode.md#3-cross-rank--cross-node-skew-report)).
+For an all-rank view, report the distribution across ranks rather than a blended pool:
 
 ```python
 wg = nc['worker_gid'].value_counts().index[0]   # one rank

@@ -11,7 +11,22 @@ where time is being spent and where the largest optimization opportunities
 lie.
 
 These bounds currently assume single-core kernels. Hardware constants
-(`dma_ddr_bandwidth`, TE peak) are per-NeuronCore values.
+(`dma_ddr_bandwidth`, TE peak) are for one physical NeuronCore; on trn2 the
+TE peak is 128 × 128 × 2 × 2.4 GHz = 78.6 TFLOPS bf16.
+
+At LNC=2, the trn2 default, each NeuronCore that `NEURON_RT_VISIBLE_CORES`
+selects is two physical cores. Under torch-neuronx 2.13, an NKI kernel called
+without brackets runs as two programs, one on each core. The
+kernel's ceiling is 2 × 78.6 = 157.3 TFLOPS only if it divides its work
+between the programs with `nl.program_id(0)` (how: `neuron-nki-docs`
+`references/programming/lnc.md`). A kernel that does not runs the same work
+on both cores and gets one core's 78.6.
+
+The profile of such a kernel holds both cores: `Metadata.num_physical_cores`
+is 2, and `Instruction` and `ActiveTime` rows carry `pcore_idx` 0 or 1. For
+the TE bounds, keep the rows of one `pcore_idx`, or multiply the TE peak by
+`num_physical_cores`. Both cores' FLOPs against one core's peak make
+`compute_bound_ideal` longer than the kernel ran.
 
 neuron-explorer's `recommend` tool computes these from whole-kernel Summary
 fields. The same logic applies to any time interval within the kernel by
@@ -36,13 +51,13 @@ inst     = pd.read_parquet(f"{NE}/{profile}@latest/Instruction.parquet")
 tensors  = pd.read_parquet(f"{NE}/{profile}@latest/TensorInfo.parquet")
 
 # Hardware constants
-# dma_ddr_bandwidth: max DMA bandwidth for a single NeuronCore (all 16 engines).
+# dma_ddr_bandwidth: max DMA bandwidth for a single physical NeuronCore (all 16 engines).
 # hbm_ddr_bandwidth: max bandwidth for one HBM stack (shared across cores).
 # Single-core profiles use dma_ddr_bandwidth.
 dma_bw_peak = metadata['dma_ddr_bandwidth']  # bytes/s
 te_peak_flops = (metadata['tensor_engine_num_rows']
                  * metadata['tensor_engine_num_cols']
-                 * 2.0 * metadata['tensor_engine_clock_freq'] * 1e9)  # flops/s, per-NeuronCore
+                 * 2.0 * metadata['tensor_engine_clock_freq'] * 1e9)  # flops/s, one physical core
 
 # Time window: first DMA start to last DMA end
 t0 = int(dma_agg['start_ts'].min())

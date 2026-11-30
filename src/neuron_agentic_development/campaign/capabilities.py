@@ -149,7 +149,16 @@ def output_contract(name):
         contract["payload_rules"] = PAYLOAD_RULES[name]
     if spec["hardware"]:
         contract["hardware_observation"] = (
-            "observed_config.external_reservation_id must match the grant"
+            "observed_config.devices and observed_config.external_reservation_id "
+            "must match the grant"
+        )
+        contract["observed_config_required"] = ["devices", "external_reservation_id"]
+        contract["field_rules"]["observed_config.devices"] = (
+            "Required on a succeeded or SLA-supporting hardware result: the sorted list of "
+            "/dev/neuronN device IDs (integers) that the run could access, which must equal "
+            "grant.resources.devices. These are device IDs, not logical NeuronCore IDs: a run "
+            "that does not restrict visibility can access every granted device; a run pinned "
+            "with NEURON_VISIBLE_DEVICES (logical cores) still reports the granted device IDs."
         )
     if spec["source_write"]:
         contract["source_boundary"] = "mutations must remain in the granted workspace"

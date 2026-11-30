@@ -1,0 +1,14 @@
+{
+  "1280x8192x1024_pe_wrapx_kbyf_pe_wrapx_kbyf": {"TILES_IN_BLOCK_K": 4, "TILES_IN_BLOCK_M": 10, "TILES_IN_BLOCK_N": 2, "TILES_IN_LOAD_M": 2, "TILES_IN_LOAD_N": 2, "spill_reload": false, "tile_k": 512, "tile_m": 128, "tile_n": 512},
+  "1280x8192x2432_pe_wrapx_kbyf_pe_wrapx_kbyf": {"TILES_IN_BLOCK_K": 2, "TILES_IN_BLOCK_M": 10, "TILES_IN_BLOCK_N": 5, "TILES_IN_LOAD_M": 10, "TILES_IN_LOAD_N": 5, "spill_reload": true, "tile_k": 512, "tile_m": 128, "tile_n": 512},
+  "1536x8192x1280_pe_wrapx_kbyf_pe_wrapx_kbyf": {"TILES_IN_BLOCK_K": 8, "TILES_IN_BLOCK_M": 6, "TILES_IN_BLOCK_N": 5, "TILES_IN_LOAD_M": 6, "TILES_IN_LOAD_N": 5, "spill_reload": true, "tile_k": 512, "tile_m": 128, "tile_n": 256},
+  "2432x8192x1280_pe_wrapx_kbyf_pe_wrapx_kbyf": {"TILES_IN_BLOCK_K": 2, "TILES_IN_BLOCK_M": 19, "TILES_IN_BLOCK_N": 6, "TILES_IN_LOAD_M": 19, "TILES_IN_LOAD_N": 6, "spill_reload": true, "tile_k": 512, "tile_m": 128, "tile_n": 256},
+  "4096x1024x2560_dgt_fast_dgt_fast": {"TILES_IN_BLOCK_K": 2, "TILES_IN_BLOCK_M": 32, "TILES_IN_BLOCK_N": 5, "TILES_IN_LOAD_M": 16, "TILES_IN_LOAD_N": 5, "psum_copy_in_ratio": 0.25, "spill_reload": true, "tile_k": 512, "tile_m": 128, "tile_n": 512},
+  "4096x1536x2560_dgt_fast_pe_wrapx_kbyf": {"TILES_IN_BLOCK_K": 3, "TILES_IN_BLOCK_M": 16, "TILES_IN_BLOCK_N": 5, "TILES_IN_LOAD_M": 4, "TILES_IN_LOAD_N": 1, "spill_reload": true, "tile_k": 512, "tile_m": 128, "tile_n": 512},
+  "4096x2432x2560_dgt_fast_dgt_fast": {"TILES_IN_BLOCK_K": 5, "TILES_IN_BLOCK_M": 8, "TILES_IN_BLOCK_N": 5, "TILES_IN_LOAD_M": 4, "TILES_IN_LOAD_N": 1, "spill_reload": true, "tile_k": 512, "tile_m": 128, "tile_n": 512},
+  "4096x2432x2560_dgt_fast_pe_wrapx_kbyf": {"TILES_IN_BLOCK_K": 5, "TILES_IN_BLOCK_M": 8, "TILES_IN_BLOCK_N": 5, "TILES_IN_LOAD_M": 8, "TILES_IN_LOAD_N": 5, "spill_reload": true, "tile_k": 512, "tile_m": 128, "tile_n": 512},
+  "4096x2560x1024_dgt_fast_pe_wrapx_kbyf": {"TILES_IN_BLOCK_K": 2, "TILES_IN_BLOCK_M": 16, "TILES_IN_BLOCK_N": 1, "TILES_IN_LOAD_M": 8, "TILES_IN_LOAD_N": 1, "spill_reload": true, "tile_k": 512, "tile_m": 128, "tile_n": 1024},
+  "4096x2560x1536_dgt_fast_dgt_fast": {"TILES_IN_BLOCK_K": 5, "TILES_IN_BLOCK_M": 16, "TILES_IN_BLOCK_N": 3, "TILES_IN_LOAD_M": 2, "TILES_IN_LOAD_N": 3, "spill_reload": false, "tile_k": 512, "tile_m": 128, "tile_n": 512},
+  "4096x2560x2432_dgt_fast_dgt_fast": {"TILES_IN_BLOCK_K": 5, "TILES_IN_BLOCK_M": 16, "TILES_IN_BLOCK_N": 4, "TILES_IN_LOAD_M": 4, "TILES_IN_LOAD_N": 1, "psum_copy_in_ratio": 0.25, "spill_reload": false, "tile_k": 512, "tile_m": 128, "tile_n": 512},
+  "4096x2560x2432_dgt_fast_pe_wrapx_kbyf": {"TILES_IN_BLOCK_K": 5, "TILES_IN_BLOCK_M": 16, "TILES_IN_BLOCK_N": 5, "TILES_IN_LOAD_M": 1, "TILES_IN_LOAD_N": 5, "spill_reload": true, "tile_k": 512, "tile_m": 128, "tile_n": 512}
+}

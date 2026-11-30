@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
+# Created by Neuron Agentic Development (NAD)
 """{{MODEL_TITLE}} Canonical End-to-End Logit Validation Tests.
 
 This file defines a testing grid across multiple dimensions:

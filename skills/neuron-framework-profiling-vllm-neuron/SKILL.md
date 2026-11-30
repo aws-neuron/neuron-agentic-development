@@ -10,7 +10,8 @@ description: |
   "profile running server", "start_profile", "stop_profile",
   "profile live vllm serve", "capture NEFF from vllm", "get system trace",
   "capture NTFF from model run", "get profiling artifacts", "profile decode step",
-  "profile MoE model", "per-rank profiling".
+  "profile MoE model", "per-rank profiling", "profile existing disaggregated decode",
+  "multi-node decode profile".
 ---
 
 # Profiling vllm-neuron Models
@@ -49,8 +50,18 @@ The driver refuses an existing runfile: reconcile/resume the native child and ex
 Use `safe_serve.py status --runfile <path> --json` for `live|terminal|unverified` process
 state and separate cleanup receipt. Do not infer gains from process state.
 
+**Failures are classified, then re-raised.** Every failed run writes `failure.json`
+(`status`, `failure: {class, message, command}`, `payload` with the OOM stage and a
+verbatim log excerpt, `artifacts`, `next_actions`) before exiting non-zero; see
+[references/failure_handback.md](references/failure_handback.md). After the server is
+ready, the driver also reads the engine's effective values back from the serve log into
+`effective_serve.json`, and refuses to measure (`config_clamped`) when they differ from
+`serve_config`, including when the KV cache caps concurrency below the workload's.
+`serve_config` keys the driver can't launch with are rejected before launch
+(`config_invalid`); `gpu_memory_utilization` and `hf_overrides` are supported keys.
+
 **When used with a campaign controller:** preserve its granted baseline/configuration and
-allowed tuning axes. Propagate `attempt_id` in the run spec or pass
+allowed tuning axes. Hardware results also report `observed_config.devices`: the sorted `/dev/neuronN` device IDs the run could access, equal to `grant.resources.devices` (device IDs, not the logical NeuronCore IDs in `NEURON_VISIBLE_DEVICES`), plus `observed_config.external_reservation_id` from the grant; the controller rejects a measured result without them. Propagate `attempt_id` in the run spec or pass
 `--attempt-id <task.attempt_id>`. Submit observed `runtime_config.json` as a PRIMARY_MEASURED
 `runtime_config` artifact when the campaign requires it. Preserve raw evidence; the
 controller normalizes aliases and validates witnessed defaults. A user-required precision
@@ -134,6 +145,7 @@ There are two ways to capture a device trace. **Prefer Method 1 (serve-based).**
 |-----------|--------|
 | Default. Any model, including **MoE / expert-parallel / large TP (>16)**. Profile a running server, target steady-state decode, select ranks. | **1 — Serve + HTTP endpoints** |
 | You need one NEFF's device trace in isolation, or a scripted offline capture on a dense model where the serve path isn't convenient. | **2 — Offline throughput + capture** (fallback) |
+| One or both roles of an **existing** disaggregated (DI) deployment, on the user's direction (single-node 1P1D or multi-node). | **1, in-server only**, per [serve_profiling.md → Profiling a DI deployment](references/serve_profiling.md#profiling-a-di-deployment). |
 
 Method 1 is what works for the hard cases. `neuron-explorer capture` (Method 2)
 crashes on large-TP NEFFs with baked-in collectives, and `NEURON_RT_INSPECT_*`
@@ -158,7 +170,7 @@ configured output directory. Implemented by `NeuronProfiler`
 source "$VLLM_NEURON_VENV_PATH/bin/activate"
 cd "$VLLM_NEURON_DIR"
 
-vllm serve "$HF_HOME/<model>" \
+vllm serve "$HF_HOME/<model>" --host 127.0.0.1 \
   --tensor-parallel-size <TP> \
   --max-model-len <N> --max-num-seqs <B> \
   --additional-config '{"neuron_config": {...}, "neuron_profiler": {"output_dir": "'"$NEURON_PROJECT_ROOT/agent_artifacts/profiles"'/<run_name>"}}' \
@@ -187,18 +199,14 @@ vllm serve "$HF_HOME/<model>" \
   forward pass. See
   [serve_profiling.md → Capturing steady-state decode](references/serve_profiling.md#capturing-steady-state-decode)
   for how to size these — in particular the `max_iterations=2` CcOp lower bound.
-- **Debug env vars at compile time** — set these three before `vllm serve`
-  so the NEFFs carry the debug info the analysis skill needs for source
-  attribution (mapping instructions back to HLO / framework source lines).
-  They must be set at *compile* time, not at capture time, because the info
-  is baked into the NEFF; a warm cache only carries it if the original
-  compile had them set. Both isolation scripts export these defensively:
-
-  | Variable | Default | Purpose |
-  |---|---|---|
-  | `XLA_IR_DEBUG` | `1` | Debug info in compiled NEFFs |
-  | `XLA_HLO_DEBUG` | `1` | HLO-level debug info |
-  | `NEURON_FRAMEWORK_DEBUG` | `1` | Framework-level source attribution |
+- **No debug env is needed at compile time.** On the native torch.compile
+  backend (the vLLM-Neuron default) the NEFF and its source attribution
+  (`nki_source_location`, `bir_debug_info_source_location`, `hlo_name`) are the
+  same with or without `XLA_IR_DEBUG`, `XLA_HLO_DEBUG` and
+  `NEURON_FRAMEWORK_DEBUG`: measured on vllm-neuron 0.32, the NEFFs were
+  byte-identical. The scripts never default these three. They matter only on the
+  torch-xla route, where they are compile-key inputs: set them there only to
+  match a deployment that compiled with them; the scripts pass them through.
 
 - **Model-specific env vars must match the target workload EXACTLY.** The
   compile cache hashes the full neuronx-cc argv, and workload-affecting env
@@ -231,7 +239,10 @@ curl -X POST http://localhost:8000/stop_profile
 
 If you set `delay_iterations`/`max_iterations`, the profiler arms and disarms
 itself automatically around those iteration counts — `start_profile` still gates
-when the state machine begins counting.
+when the state machine begins counting. These values are fixed at launch.
+
+`/start_profile` returns 200 even when the profiler does not start. Confirm that new
+files appear in `output_dir`, and grep the worker log for `Failed to start profiler`.
 
 **Driving requests:**
 - **Instruction-tuned models:** use `/v1/chat/completions` (not `/v1/completions`),
@@ -264,10 +275,19 @@ All the practical details of Method 1 live in
 - **[System-only capture (device profile disabled)](references/serve_profiling.md#system-only-capture-device-profile-disabled)**
   — `activities: ["system_profile"]` to skip the NTFF and profiler HBM pool.
 - **[Making room for the profiler on large models](references/serve_profiling.md#making-room-for-the-profiler-on-large-models)**
-  — `--gpu-memory-utilization` guidance, allocation-failure signature.
+  — allocation-failure signature, `NEURON_RT_PROFILE_BUF_<TYPE>_MB` buffer sizes, and the
+  hand-back options. The serving config never changes.
 - **[Output layout (Method 1)](references/serve_profiling.md#output-layout-method-1)**
-  — the per-worker directory tree and the `neffs/graph_<hash>.neff`
-  auto-copy behaviour.
+  — the per-worker directory tree and the nested `neffs/<xx>/<yy>/<hash>.neff`
+  auto-copy.
+- **[Profiling a DI deployment](references/serve_profiling.md#profiling-a-di-deployment)**
+  and **[Multi-rank / multi-node capture](references/serve_profiling.md#multi-rank--multi-node-capture)**
+  — each role armed on its own server (prefill: idle start, explicit stop), connector
+  intact, no proxy arming, correctness against a colocated control, one profiled core,
+  per-node hand-off.
+- **[Capture checks](references/capture_checks.py)** — `target_neff_matches` (did the
+  capture record the target NEFF?) and `cold_capture_verdict` (are the recorded executions
+  complete and warm?), shared with the analysis skill.
 
 Both isolation recipe `.sh` are thin back-compat shims over a single driver,
 [`references/profile_run.py`](references/profile_run.py) (`--phase {decode,prefill}`).
@@ -275,7 +295,9 @@ The shared launch / wait-ready / teardown goes through
 [`references/safe_serve.py`](references/safe_serve.py) (isolated `setsid` group,
 recorded-PGID kill-after-capture, self-guard) — no bare `vllm serve &`, no box-wide
 `pkill`. The `<run_name>` interface, output layout, and compile key (serve env +
-`--additional-config` / `--profiler-config` JSON) are unchanged; prove parity with
+`--additional-config` `neuron_config` JSON) are unchanged; `--profiler-config` and the
+`neuron_profiler` block are not in the compile key, so changing them is a warm relaunch.
+Prove parity with
 `profile_run.py --dry-run --phase <p> <run>`, which prints the resolved serve argv,
 env delta, and both config JSONs without touching a device.
 
@@ -337,13 +359,25 @@ Find your symptom in the table below and follow the link into
 | Symptom | Fix / detail |
 |---|---|
 | `No available shared memory broadcast block found in 60 seconds` on a long run | Usually benign compilation, not a hang — see [traps.md](references/traps.md#no-available-shared-memory-broadcast-block-is-usually-not-a-hang) |
-| Generation succeeds but the profile output dir is tiny | Profiler buffers couldn't allocate — [lower `--gpu-memory-utilization`](references/traps.md#profiler-buffers-cant-allocate-silent-no-ntff) |
+| Generation succeeds but the profile output dir is tiny | Profiler buffers couldn't allocate — [make room on the profiler side, do not change the serving config](references/traps.md#profiler-buffers-cant-allocate-silent-no-ntff) |
+| `Failed to start profiler: status=1005 Execution Locked` | [Start or stop landed mid-execution](references/traps.md#status-1005-execution-locked) — delay 0 / max 0, start and stop on an idle server |
+| Capture passes but holds a barrier / other NEFF, not decode | [Wrong NEFF captured](references/traps.md#capture-is-non-empty-but-recorded-the-wrong-neff) — set `capture.target_neff_hash` |
+| A correct capture fails the target-hash check | [Hash kinds differ](references/traps.md#capture-is-non-empty-but-recorded-the-wrong-neff) — the trace uses md5 after the 1024-byte header |
+| First captured round is 2-3× the steady round | [Cold first execution](references/traps.md#first-captured-execution-is-cold-delay_iterations0) — `delay >= 1`, reject by signature |
+| Device trace stops while the system trace continues, or an execution is short | [INSTRUCTION buffer full or async cut](references/traps.md#truncated-executions-and-the-instruction-buffer) — reject `truncated` executions; raise `INSTRUCTION_MB` for large graphs |
+| `neuron-explorer` ingest panics with `Unknown Block ID` | [Capture-dependent panic](references/traps.md#ntff-ingest-panics-with-unknown-block-id) — take another window first |
+| DI prefill server dies after a direct request | [Request sent straight to prefill](references/traps.md#a-request-sent-straight-to-the-prefill-server-kills-its-engine) |
+| DI requests hang or fail with `NIXL_ERR_BACKEND` after a restart | [Stale NIXL handshake](references/traps.md#stale-nixl-handshake-after-a-prefill-restart) — restart both roles |
 | `neuron-explorer view --ingest-only` runs for hours / emits 0-byte parquet | [Session NTFF too large](references/traps.md#session-ntff-too-large-to-ingest); keep `max_iterations` small |
-| `NCC_EOOM002 Maximum peak HBM usage ... exceeds HBM limit` at compile | [Stale cache entry, oversized I/O, or `gpu_memory_utilization`](references/traps.md#compile-time-hbm-oom-ncc_eoom002) |
+| `NCC_EOOM002 Maximum peak HBM usage ... exceeds HBM limit` at compile | [Clear a stale cache entry; otherwise report, don't resize](references/traps.md#compile-time-hbm-oom-ncc_eoom002) — `failure.json` class `oom`, stage `compile` |
+| `Could not load the model status=4 message=Allocation Failure` | Load-time OOM — check for orphaned device holders, otherwise hand back ([failure_handback.md](references/failure_handback.md#oom-stages-payloadoom_stage)) |
+| `max_num_seqs (A) exceeds worst-case KV cache capacity (B …)` | The engine caps concurrency at B. Fatal (`config_clamped`) when B is below the workload's concurrency — [effective-config check](references/failure_handback.md#effective-config-check-effective_servejson) |
 | `neuron-explorer capture` crashes on large-TP NEFF (`group_id < replica_groups.size()`) or `NCC_INLA001` on MoE | [Method 2 doesn't work on MoE / large-TP — use Method 1](references/traps.md#method-2-fails-on-moe--large-tp-models) |
 | `notification queue overflow` in session capture of MoE | [Disable DGE for session/serve capture on MoE](references/traps.md#dge-notification-overflow-on-moe-session-capture) |
 | Next launch fails with `nrta status=5` / `WorkerProc initialization failed` | [Orphaned device-holding workers](references/traps.md#orphaned-device-holding-workers-after-a-killedfailed-run) — tear down by recorded PGID via [`safe_serve.py`](references/traps.md#safe-launch-and-teardown), never `pkill -f` |
 | Byte-identical source re-fails with the same error after a failed compile | [Compile-cache poisoning](references/traps.md#compile-cache-poisoning-after-a-failed-compile) — purge before retest |
+| Cache "cleared" but the launch is still warm-fast, or a kernel edit changes nothing | [Wrong cache root / key coarser than the edit](references/traps.md#clearing-the-compile-cache) — resolve the root from code, assert it exists, compare NEFF hashes |
+| Relaunch after a kill hangs with a few ranks never joining bootstrap | [Collective-bootstrap hang](references/traps.md#orphaned-device-holding-workers-after-a-killedfailed-run) — tear down and retry; don't wait out the timeout |
 | Instruction-tuned model captures empty generations | [Use `/v1/chat/completions`](references/traps.md#instruction-tuned-models-capture-empty-generations) so the chat template applies |
 
 ## Monitoring and hangs
@@ -352,7 +386,7 @@ Always redirect output to a log file — runs can appear to hang during compilat
 or on a scheduler issue:
 
 ```bash
-vllm serve ... > /tmp/<run_name>.log 2>&1 &
+vllm serve ... --host 127.0.0.1 > /tmp/<run_name>.log 2>&1 &
 tail -f /tmp/<run_name>.log
 ```
 
@@ -380,6 +414,18 @@ range matching your TP size. The number of LNCs needed = `tensor_parallel_size`.
 On a managed cluster this is handled by the scheduler; `NEURON_VISIBLE_DEVICES`
 is the single-box fallback.
 
+**Planner independent servers.** When the planner's launch block has `instance_count` > 1 for a
+MoE model, start that many servers through `safe_serve.py launch`, each on its own window of
+TP x DP cores from the grant (`NEURON_VISIBLE_DEVICES`, plus `VLLM_HOST_IP=127.0.0.1`,
+`GLOO_SOCKET_IFNAME=lo` and `NEURON_LOGICAL_NC_CONFIG` = `hardware.lnc`), with a `serve_config`
+built from the block: `tensor_parallel_size`, `data_parallel_size`, `enable_expert_parallel`,
+`additional_config` = `{"neuron_config": {...the block's neuron_config, "ep_degree":
+expert_parallel_size}}`, the rung's `server_max_num_seqs` as `max_num_seqs`, the context as
+`max_model_len`, the run-spec's `max_num_batched_tokens` and `block_size` (planner defaults 2048
+and 32 when the run-spec omits them), `host` 127.0.0.1 and its own `port`, plus `model`, `dtype`, `kv_cache_dtype` and `profiler_config`. Keep all up; after
+a common warm-up run one `build_bench_argv` client per server. The node aggregate is the sum over
+overlapping windows (below).
+
 ## Data parallelism and the capture: profile ONE replica — DP>1 is not a capture input
 
 A device/kernel capture is a **per-replica** object, and DP replicas are **independent**: each
@@ -391,6 +437,13 @@ of one replica inside a multi-replica server) and that capture fully characteriz
 behaviour of every replica. Raising DP for a capture only multiplies identical traces and spends
 extra HBM (profiler pool + per-core notification buffer) and host budget for no additional
 information. This is why the capture pins ONE rank (`neuron_cores: [0]`).
+
+This invariance is across **independent DP replicas**. It does not make the TP/EP ranks
+*inside* one replica interchangeable once its collectives cross nodes. There, one rank's
+compute stands for the others, but its collective wait does not: the first cross-node
+collective absorbs launch skew between nodes. For a multi-node graph, profile rank 0 of
+each node when skew matters, and report per-rank waits
+([serve_profiling.md → Multi-rank / multi-node capture](references/serve_profiling.md#multi-rank--multi-node-capture)).
 
 **This is a different question from aggregate throughput, which DP>1 *does* change — and which is
 exactly why an aggregate must be MEASURED concurrently, never projected as `single-replica × N`:**
@@ -420,13 +473,73 @@ Use `run_bench.sh` (no profiling overhead) to establish baseline throughput:
 ./references/run_bench.sh <run_name> [vllm bench throughput args]
 ```
 
-The full model **can** be profiled directly — lower `--gpu-memory-utilization`
-so the profiler pool fits. For iteration speed on kernel work, profile a
+The full model **can** be profiled directly when the planned serving config leaves room
+for the profiler pool. The profiling agent does not lower `--gpu-memory-utilization` to make
+room: it shrinks the profiler buffers, uses fewer profiled ranks or a system-only capture, or hands back with the options
+([traps.md](references/traps.md#profiler-buffers-cant-allocate-silent-no-ntff)). For iteration speed on kernel work, profile a
 reduced-layer build first (`--hf-overrides '{"num_hidden_layers": k}'`) and
 project to full depth with a two-point linear per-layer model. Full recipe,
 what is/isn't portable across depths, and the A/B and Plan-B (no-NTFF) fallbacks
 live in
 [references/reduced_and_full_model.md](references/reduced_and_full_model.md).
+
+## Verify the capture before handing it off
+
+A capture that exists is not necessarily the capture you asked for. Before handing it to
+analysis (or reporting it to a controller), check:
+
+- **Files exist.** `/start_profile` returns 200 even when the profiler did not start.
+  `profile_run.py` checks this after its own captures. For a capture it did not launch, run
+  `python3 references/profile_run.py --validate <run_dir> [--target-neff <hash|path>]
+  [--context ctx.json] [--session N|<window dir>]`. It validates one window (each
+  start/stop window is its own `<timestamp>/` directory; default the newest window whose
+  `trace_info.pb` names the target, else the newest non-empty one, with a warning when
+  there are several), writes `capture.json` and `manifest.json` (with
+  `capture_context`) for that window only, and exits 1 with "nothing captured" when no
+  new file exists.
+- **Target NEFF.** `trace_info.pb` names the graph as `module.neff_<hash>`, where the hash
+  is md5 of the NEFF bytes after its 1024-byte header
+  (`capture_checks.neff_module_hash`). The compile cache and `neffs/` name the same NEFF
+  by its cache key, a different hash. `neffs/` is nested (`neffs/<xx>/<yy>/<hash>.neff`).
+  Give the cache key or the NEFF path: `validate_capture` converts it with the copy under
+  `neffs/`. Or read the hash from the `trace_info.pb` of a system-only capture, which
+  holds only the graphs that ran. The module hash changes between compiles of the same
+  cache key, so take it from this server's own capture or `neffs/`, never from another
+  run. A capture that names only other hashes recorded the wrong graph: re-arm, do not
+  analyze it.
+- **Complete, warm rounds.** After ingest, run `capture_checks.cold_capture_verdict`
+  with each execution's instruction count and the server's buffer env. It rejects
+  truncated executions (the first and last can be cut under async scheduling; a full
+  INSTRUCTION buffer ends the trace inside an execution, and a graph larger than it is
+  never recorded whole) and cold ones. Require **≥ 2 accepted** rounds
+  (`usable_for_timing`) for timing; fewer means re-arm.
+
+- **Phase, from primary fields, not the label.** Prefill and decode compile to different
+  graphs with opposite bottlenecks, so a mislabeled capture makes every downstream
+  conclusion describe the wrong graph. Confirm from the ingested data: the NEFF hash
+  in `manifest.json` / `trace_info.pb` is the intended graph's, the per-instruction
+  kernel/source names are decode-kernel (or prefill-kernel) names, and the per-step
+  token/row count matches the batch (decode: one token per sequence × BS; prefill: ISL
+  tokens). On vLLM-Neuron the kernel families are `*_cte*` (prefill) and `*_tkg*`
+  (decode): count instructions whose `nki_source_location` contains `_cte` or `_tkg`
+  (measured per gemma4 TP16 execution: prefill 5.49 M contain `_cte`, of which 1.64 M are
+  in `*_cte.py` files, and 0 `_tkg`; decode 357 K contain `_tkg`, of which 299 K are in
+  `*_tkg.py` files, and 0 `_cte`). A "decode" capture with no decode-kernel instructions is a prefill capture:
+  recapture, don't analyze it. Report the decode- vs prefill-kernel instruction counts
+  with the hand-off.
+- **Operating point.** State the profiled batch, ISL/OSL and occupancy (from
+  `run_spec.json` `workload`) next to the capture, and flag when they differ from the
+  served operating point. A small-batch profile over-weights fixed per-step costs, so a
+  lever it suggests (e.g. "raise the batch") may already be realized or capped at the
+  served batch. Reduced-occupancy captures are for structure only (see
+  [serve_profiling.md → Making room for the profiler](references/serve_profiling.md#making-room-for-the-profiler-on-large-models)).
+- **Launch evidence survives teardown.** Process environment and device allocation vanish
+  with the process; only what was written at launch remains. The driver records
+  `NEURON_VISIBLE_DEVICES`, `NEURON_RT_VISIBLE_CORES`, `NEURON_PLATFORM_TARGET_OVERRIDE` and
+  `NEURON_LOGICAL_NC_CONFIG` into `run_spec.json`'s `model_env` whenever they are set;
+  declare any other topology variable in `PROFILE_MODEL_ENV`.
+  Keep the `safe_serve.py` runfile (PGID) and the serve log with the run. A launch
+  script's source is not evidence of what a specific run used.
 
 ## Step 3: Analyze
 
@@ -453,7 +566,7 @@ When this skill is driven inside a multi-config **optimization sweep**, the capt
 minutes but a fresh server bring-up (compile + multi-rank weight load) is not — so *how the
 capture is scheduled across configs* dominates the campaign's wall-clock. The per-capture
 mechanics below are covered above; this section is the campaign-level framing. Canonical
-playbook: `../experimental-neuron-framework-optimization/references/SWEEP_ACCELERATION.md` (Tiers 1 & 3).
+playbook: `../neuron-framework-optimization/references/SWEEP_ACCELERATION.md` (Tiers 1 & 3).
 
 - **Capture INSIDE the one warm baseline server, not as a separate launch.** Profile-capture
   on/off, in-flight concurrency/batch, and arrival rate do **not** change the compiled-graph
@@ -465,10 +578,12 @@ playbook: `../experimental-neuron-framework-optimization/references/SWEEP_ACCELE
   point their `vllm serve` at the sweep's `VLLM_CACHE_ROOT`; a warm cache skips the
   ~4 min NEFF-load + bucket-warmup entirely, so each isolation capture is
   bench-time-only.
-- **Budget the profiler's HBM into the FIRST compile.** Lowering the memory-util knob to fit the
-  profiler's pool + per-core notification buffer changes the cache key and forces a recompile; do
-  it once up front so it does not recur per sweep point. A suspiciously tiny trace dir is a
-  FAILED capture, not a small workload — verify the artifact is non-trivially sized.
+- **The caller budgets the profiler's HBM into the FIRST compile.** A serving-config change
+  changes the cache key and forces a recompile, so the plan reserves the room up front; the
+  capture agent never changes the config to fit the profiler
+  ([Making room](references/serve_profiling.md#making-room-for-the-profiler-on-large-models)).
+  A suspiciously tiny trace dir is a FAILED capture, not a small workload — verify the
+  artifact is non-trivially sized.
 - **One device job at a time; full teardown after ANY abnormal exit.** A cancelled/interrupted
   turn does **not** kill the server it spawned. Stacking a new capture onto stale or contending
   server state makes every request time out and yields empty/garbage traces (which then get
@@ -482,5 +597,8 @@ playbook: `../experimental-neuron-framework-optimization/references/SWEEP_ACCELE
   bound to a port is finished work waiting for a client, not a running capture — never block a
   step on it.
 
-These are the same D4/D7/F4/D15/D16/D10 rules the orchestrator enforces; keeping them here means
+These are the same D4/D7/F4/D15/D16/D10 rules the orchestrator enforces (with
+D3/D12/D20/C22 in [traps.md](references/traps.md) and
+[reduced_and_full_model.md](references/reduced_and_full_model.md#ab-profiling-for-optimization),
+and F1/F3/E13 under [Verify the capture](#verify-the-capture-before-handing-it-off)); keeping them here means
 the capture agent applies them without being told per delegation.

@@ -127,7 +127,7 @@ os.environ["NEURON_RT_INSPECT_OUTPUT_DIR"] = ... # This is for the NEFF generati
 
 Then re-capture with DGE notifications enabled:
 ```bash
-NEFF_PATH=$(find ./output -name "*.neff" | head -1)
+NEFF_PATH=$(find ./output -name "neff_*.neff" | head -1)  # not ./output/neffs/barrier_*.neff, the runtime's own
 NEURON_RT_ENABLE_DGE_NOTIFICATIONS=1 neuron-explorer capture \
   -n "$NEFF_PATH" \
   -s profile.ntff \

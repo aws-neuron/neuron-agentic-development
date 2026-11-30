@@ -40,9 +40,7 @@
           "availableAgents": [
             "neuron-nki-writer-agent",
             "neuron-nki-debugger-agent",
-            "neuron-nki-profile-analysis-agent",
-            "experimental-neuron-nki-explorer-agent",
-            "experimental-perfetto-explorer-agent"
+            "neuron-nki-profile-analysis-agent"
           ]
         }
       }

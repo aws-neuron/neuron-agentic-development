@@ -54,10 +54,10 @@ export VLLM_NEURON_WORKER_TERMINATION_TIMEOUT="${VLLM_NEURON_WORKER_TERMINATION_
 # Neuron runtime
 export NEURON_SKIP_EFA_AFFINITY="${NEURON_SKIP_EFA_AFFINITY:-1}"
 
-# Profiling
-export XLA_IR_DEBUG="${XLA_IR_DEBUG:-1}"
-export XLA_HLO_DEBUG="${XLA_HLO_DEBUG:-1}"
-export NEURON_FRAMEWORK_DEBUG="${NEURON_FRAMEWORK_DEBUG:-1}"
+# Profiling. The native backend (default) needs no debug flag for source attribution.
+# XLA_IR_DEBUG / XLA_HLO_DEBUG / NEURON_FRAMEWORK_DEBUG only apply on the torch-xla
+# route and are compile-key inputs there, so they are passed through if set and never
+# defaulted.
 export NEURON_RT_INSPECT_ENABLE="${NEURON_RT_INSPECT_ENABLE:-1}"
 export NEURON_RT_INSPECT_SYSTEM_PROFILE="${NEURON_RT_INSPECT_SYSTEM_PROFILE:-1}"
 export NEURON_RT_INSPECT_DEVICE_PROFILE="${NEURON_RT_INSPECT_DEVICE_PROFILE:-1}"

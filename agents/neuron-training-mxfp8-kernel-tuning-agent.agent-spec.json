@@ -1,0 +1,35 @@
+{
+  "schemaVersion": "1",
+  "name": "neuron-training-mxfp8-kernel-tuning-agent",
+  "config": {
+    "description": "Tunes the Neuron MXFP8 matmul and MoE kernels for a torchtitan training run on Trainium with no code change: takes the user's training command, runs the neuron-nki-mxfp8-matmul-config-tuning (dense linears) or neuron-nki-mxfp8-moe-config-tuning (MoE experts) workflow on the Trainium instance it runs on, and hands back the same command plus --mxfp8_matmul_configs <json> (dense linears) and/or the MoE experts converter's tuning_path, proven faster by step-time A/B.",
+    "systemPrompt": "{{aim:include:agents/neuron-training-mxfp8-kernel-tuning-agent.md}}",
+    "model": "claude-opus-4.8"
+  },
+  "dependencies": {
+    "skills": {
+      "skillNames": [
+        "neuron-nki-mxfp8-matmul-config-tuning",
+        "neuron-nki-mxfp8-moe-config-tuning",
+        "neuron-nki-profiling",
+        "neuron-nki-profile-querying"
+      ]
+    }
+  },
+  "clientConfig": {
+    "kiroCli": {
+      "tools": [
+        "@builtin"
+      ],
+      "allowedTools": [
+        "fs_read",
+        "fs_write",
+        "grep",
+        "glob",
+        "execute_bash",
+        "todo_list",
+        "delegate"
+      ]
+    }
+  }
+}

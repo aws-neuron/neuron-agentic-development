@@ -16,8 +16,10 @@ Use `run_bench.sh` (no profiling overhead) to establish baseline throughput:
 
 You **can** profile the full model directly — earlier guidance that "the full
 model cannot be profiled" was wrong. On a near-full-HBM model the profiler simply
-can't allocate its buffers unless you make room: **lower `--gpu-memory-utilization`**
-(≈0.6 dense, ≈0.3 MoE) to free the ~3.4 GB pool + 128 MB/core. See
+can't allocate its buffers unless the **planned** serving
+config leaves room (≈0.6 `gpu_memory_utilization` dense, ≈0.3 MoE). The profiling agent
+does not change the serving config to get that room; it shrinks the profiler buffers, profiles fewer ranks, takes a
+system-only capture, or hands the choice back to the caller. See
 [serve_profiling.md → Making room for the profiler](serve_profiling.md#making-room-for-the-profiler-on-large-models)
 for the full signature to watch for.
 
@@ -51,7 +53,7 @@ traces flush) before you commit to a long full-depth compile.
 - absolute TTFT / ITL / aggregate tok/s
 - weight-HBM / KV-HBM totals, HBM-capacity and `num_gpu_blocks` / `max_num_seqs` packing effects
 - collective TOTAL wall-time and its fraction of E2E at full depth
-- the interior-optimum TP verdict
+- the latency-optimal TP verdict
 
 **Project reduced → full with a two-point linear per-layer model.** Capture at TWO reduced
 depths `k1 < k2` (e.g. 2 and 4), read the per-step device time from the live
@@ -92,3 +94,15 @@ profiles differing **only** in the gated change (env flag, `--optimization-level
 etc.), and re-baseline on the same commit. Comparing against a stale baseline
 misattributes deltas to the wrong change. Apply statistical significance before
 concluding a win.
+
+**Prove the change reached the compiled graph before reading the delta.** An accepted
+API call or exported flag is not evidence: the platform can silently rewrite a knob to
+its default (the startup log's *effective* value names a different setting than the one
+requested), and the compile cache can be keyed on a hash the change doesn't perturb (a
+kernel-body edit under an unchanged graph hash re-serves the old NEFF). Compare the
+`neff_hashes` in the two arms' `manifest.json`. **Identical hashes mean the A/B tested
+nothing:** the result is void, not "the knob does nothing." Set the control through
+vllm-neuron's own config option rather than a lower-layer env flag, require the
+effective value in the log to match intent, and force a distinct cache key (or clear
+the cache, per [traps.md → Clearing the compile cache](traps.md#clearing-the-compile-cache))
+when the change sits below the cache key's granularity.

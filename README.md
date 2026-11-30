@@ -38,6 +38,10 @@ deploy-neuron-agentic-development-to-claude
 | [neuron-framework-profile-analysis-vllm-neuron-agent](agents/neuron-framework-profile-analysis-vllm-neuron-agent.md) | Ingests vLLM-Neuron profile artifacts and analyzes them to localize the performance bottleneck (compute, collective, or host). |
 | [neuron-parallelism-planner-agent](agents/neuron-parallelism-planner-agent.md) | Plans tensor/pipeline/context-parallelism and data-parallel replica configurations for transformer LLM inference on Neuron, reconciling latency and throughput targets into a recommended recipe. |
 | [neuron-hardware-entitlement-agent](agents/neuron-hardware-entitlement-agent.md) | Computes the per-operator hardware-entitlement floor for a chosen inference parallelism configuration on Neuron and identifies which operator binds, to direct optimization effort. |
+| [neuron-framework-autoport-vllm-agent](agents/neuron-framework-autoport-vllm-agent.md) | Ports HuggingFace models to the vLLM-Neuron Trainium2 backend: architecture research, code generation, model registration, and validation, including Disaggregated Inference and speculative decoding. |
+| [neuron-framework-equivalence-agent](agents/neuron-framework-equivalence-agent.md) | Verifies functional equivalence between a source (reference) and target (ported) model implementation using an 8-stage equivalence pipeline. |
+| [neuron-framework-optimization-agent](agents/neuron-framework-optimization-agent.md) | Orchestrates end-to-end model optimization on Neuron against a joint latency and throughput target, driving the planning, entitlement, profiling, and profile-analysis agents in order. |
+| [neuron-training-mxfp8-kernel-tuning-agent](agents/neuron-training-mxfp8-kernel-tuning-agent.md) | Tunes the Neuron MXFP8 matmul and MoE kernels for a torchtitan training run on Trainium with no code change. |
 
 ## Skills
 
@@ -54,6 +58,11 @@ deploy-neuron-agentic-development-to-claude
 | [neuron-framework-profile-analysis-vllm-neuron](skills/neuron-framework-profile-analysis-vllm-neuron/SKILL.md) | Ingest vLLM-Neuron execution artifacts with neuron-explorer and analyze them: identify prefill/decode graphs, compute per-engine bounds and DMA efficiency, and produce structured workload reports. |
 | [neuron-parallelism-planner](skills/neuron-parallelism-planner/SKILL.md) | Plan tensor/pipeline/context-parallelism and context-bucket configurations for transformer LLM inference on Neuron using an analytic hardware-entitlement model. Estimates latency, throughput, and per-device memory before running on hardware. |
 | [neuron-hardware-entitlement](skills/neuron-hardware-entitlement/SKILL.md) | Compute per-operator compute and memory work for a single inference parallelism configuration and attribute a deployed graph's actual memory usage back to those floors, to localize which operator binds. |
+| [neuron-explorer-profile-schema](skills/neuron-explorer-profile-schema/SKILL.md) | Reference for the neuron-explorer profile schema: the parquet tables produced when `neuron-explorer view`/`ingest` processes a profile. |
+| [neuron-framework-autoport-vllm-neuron](skills/neuron-framework-autoport-vllm-neuron/SKILL.md) | Port a HuggingFace model architecture to the vLLM-Neuron Trainium2 backend, including Disaggregated Inference and speculative decoding support. |
+| [neuron-framework-optimization](skills/neuron-framework-optimization/SKILL.md) | End-to-end workflow for optimizing a model on Neuron (Trainium/vLLM-Neuron) to meet a joint latency and throughput target. |
+| [neuron-nki-mxfp8-matmul-config-tuning](skills/neuron-nki-mxfp8-matmul-config-tuning/SKILL.md) | Tune the MXFP8 matmul kernels for a training run with no code change, and prove the result with a step-time A/B. |
+| [neuron-nki-mxfp8-moe-config-tuning](skills/neuron-nki-mxfp8-moe-config-tuning/SKILL.md) | Tune the MXFP8 MoE expert kernels for a torchtitan-neuron run with no code change, and prove the result with a step-time A/B. |
 
 ## Contributing
 

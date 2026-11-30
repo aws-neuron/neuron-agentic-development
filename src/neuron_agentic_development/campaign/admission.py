@@ -12,6 +12,22 @@ from .experiments import validate_candidates
 from .configuration import validate_precision_claim
 
 
+def _device_mismatch(observed, granted):
+    """Explain an observed_config.devices mismatch in terms a specialist can act on."""
+    head = "observed devices do not match the resource grant"
+    rule = (f"observed_config.devices must be the granted /dev/neuronN device IDs {granted} "
+            "(see output_contract.field_rules['observed_config.devices'])")
+    if observed is None:
+        return f"{head}: observed_config.devices is missing; {rule}"
+    if not isinstance(observed, list) or not all(
+        isinstance(item, int) and not isinstance(item, bool) for item in observed
+    ):
+        return f"{head}: observed_config.devices must be a list of integers, got {observed!r}; {rule}"
+    if granted and observed and max(observed) > max(granted):
+        return (f"{head}: {observed!r} looks like logical NeuronCore IDs, not device IDs; {rule}")
+    return f"{head}: observed {observed!r}, granted {granted}; {rule}"
+
+
 def validate_prepared_submission(state: dict, submission: dict, now: datetime) -> None:
     if submission["campaign_id"] != state["campaign_id"]:
         raise ContractError("AgentSubmission campaign_id does not match this campaign")
@@ -44,12 +60,10 @@ def validate_prepared_submission(state: dict, submission: dict, now: datetime) -
         isinstance(metric, dict) and metric.get("supports_sla") is True for metric in submission["metrics"]
     )
     devices = grant["resources"].get("devices")
-    if (
-        devices is not None
-        and measured
-        and submission["observed_config"].get("devices") != devices
-    ):
-        raise ContractError("observed devices do not match the resource grant")
+    if devices is not None and measured:
+        observed = submission["observed_config"].get("devices")
+        if observed != devices:
+            raise ContractError(_device_mismatch(observed, devices))
     reservation = grant["resources"].get("external_reservation_id")
     if (
         reservation is not None

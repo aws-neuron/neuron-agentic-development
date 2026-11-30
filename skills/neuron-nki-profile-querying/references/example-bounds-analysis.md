@@ -39,7 +39,10 @@ Minimum I/O: 3 x 4096 x 4096 x 2 bytes = 100,663,296 bytes.
 
 ## Performance Bounds
 
-Hardware: trn2, dma_ddr_bandwidth = 435 GB/s, TE peak = 78.6 TFLOPS.
+Hardware: trn2, dma_ddr_bandwidth = 435 GB/s, TE peak = 78.6 TFLOPS. Both
+are for one physical core, the one this kernel ran on. An LNC=2 NeuronCore,
+the trn2 default, has two: see the LNC=2 note at the top of
+[performance-bounds.md](performance-bounds.md).
 
 ### Bounds
 

@@ -80,9 +80,7 @@ async execution.
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
-| `XLA_IR_DEBUG` | `1` | Debug info in compiled NEFFs |
-| `XLA_HLO_DEBUG` | `1` | HLO-level debug info |
-| `NEURON_FRAMEWORK_DEBUG` | `1` | Framework-level source attribution |
+| `XLA_IR_DEBUG`, `XLA_HLO_DEBUG`, `NEURON_FRAMEWORK_DEBUG` | unset | No effect on the native backend; torch-xla route only, set them only to match a deployment that compiled with them |
 | `NEURON_RT_INSPECT_ENABLE` | `1` | Enable runtime inspection |
 | `NEURON_RT_INSPECT_SYSTEM_PROFILE` | `1` | System-level trace (`ntrace.pb`, `trace_info.pb`) |
 | `NEURON_RT_INSPECT_DEVICE_PROFILE` | `1` | Device mode (`1` = NEFFs only, `session` = inline NTFFs) |
@@ -113,8 +111,8 @@ non-obvious requirements:
 - **Full env set required** (in addition to `VLLM_NEURON_WORKER_TERMINATION_TIMEOUT`):
   `NEURON_RT_INSPECT_ENABLE=1`, `NEURON_RT_INSPECT_SYSTEM_PROFILE=1`,
   `NEURON_RT_INSPECT_DEVICE_PROFILE=1`, `NEURON_RT_INSPECT_OUTPUT_DIR=<dir>`,
-  `NEURON_RT_ENABLE_DGE_NOTIFICATIONS=1`, `XLA_IR_DEBUG=1`, `XLA_HLO_DEBUG=1`,
-  `NEURON_FRAMEWORK_DEBUG=1`.
+  `NEURON_RT_ENABLE_DGE_NOTIFICATIONS=1` (plus `XLA_IR_DEBUG` / `XLA_HLO_DEBUG` /
+  `NEURON_FRAMEWORK_DEBUG` only on the torch-xla route, matching the deployment).
 
 A successful capture produces one `i-<instance>_pid_<N>/<timestamp>/` directory per worker,
 each containing the four `.pb` files plus the NEFFs. See

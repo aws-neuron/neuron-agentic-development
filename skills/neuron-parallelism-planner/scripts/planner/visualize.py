@@ -47,7 +47,8 @@ def _outpath(b, prefix, outdir):
 
 def _label(r):
     return ("TP%d" % r["TP"]) + (" CP%d" % r["CP"] if r.get("CP", 1) > 1 else "") \
-        + (" DP%d" % r["DP"] if r.get("DP", 1) > 1 else "")
+        + (" DP%d" % r["DP"] if r.get("DP", 1) > 1 else "") \
+        + (" EP%d" % r["ep_degree"] if r.get("ep_degree") else "")
 
 
 def _facets(n):

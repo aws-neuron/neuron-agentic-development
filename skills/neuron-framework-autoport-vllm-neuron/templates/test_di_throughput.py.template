@@ -1,0 +1,194 @@
+# SPDX-License-Identifier: Apache-2.0
+# Created by Neuron Agentic Development (NAD)
+"""Colocated (single-node) DI throughput benchmarks for {{MODEL_TITLE}}.
+
+xPyD topologies on one trn2.48xlarge (64 logical cores at LNC2), KV shipped
+between engines over NIXL. Every engine uses the serve settings of the model's
+colocated benchmarks, so the deltas are the cost of disaggregation: TTFT added
+by the KV transfer and the proxy hop, and TPOT added by prefill contending for
+the same node.
+
+Data collection only, no metric gates. ``run_bench`` raises on a non-zero exit
+or on any failed request, which gates liveness. A throughput run cannot detect
+a wrong KV transfer, so treat these results as valid only if the DI logit
+validation (``../e2e/test_logits_di.py``) passes on the same commit.
+
+Usage::
+
+    pytest {{TEST_PATH}} -v --timeout=18000
+"""
+
+import logging
+import os
+import tempfile
+import uuid
+from dataclasses import dataclass
+
+import pytest
+
+from test.e2e.online.di_common import run_di_single_node, topology_from_config_list
+from test.e2e.online.online_server_runner import OnlineCfg
+from test.utils.bench import run_bench
+from test.vllm_neuron.utils.logit_test_utils import get_model_checkpoint
+
+logger = logging.getLogger(__name__)
+
+_WORKLOAD_OUTPUT = os.environ.get("WORKLOAD_OUTPUT_RW")
+
+MODEL_ID = "{{HF_MODEL_ID}}"
+MODEL_LABEL = "{{MODEL_LABEL}}"
+KV_CONNECTOR = "NeuronNixlConnector"
+
+MAX_MODEL_LEN = {{MAX_MODEL_LEN}}
+MAX_NUM_BATCHED_TOKENS = {{MAX_NUM_BATCHED_TOKENS}}
+BLOCK_SIZE = {{BLOCK_SIZE}}
+SERVER_READY_TIMEOUT = 10800
+
+PROXY_PORT = 8000
+PREFILL_BASE_PORT = 8100
+DECODE_BASE_PORT = 8200
+BASE_NIXL_PORT = 5559
+
+INPUT_LEN = {{INPUT_LEN}}
+OUTPUT_LEN = {{OUTPUT_LEN}}
+# r=0 keeps every request at exactly INPUT_LEN + OUTPUT_LEN <= MAX_MODEL_LEN.
+RANGE_RATIO = 0
+SEED = 0
+
+
+@dataclass(frozen=True)
+class Topology:
+    """A single-node xPyD shape: N prefill + M decode engines, all at one TP."""
+
+    tag: str
+    tp: int
+    num_prefill: int
+    num_decode: int
+    # Per-decode-replica batch sizes, capped by the measured KV ceiling.
+    batch_sweep: tuple = (1, 8)
+
+    @property
+    def label(self) -> str:
+        return f"{MODEL_LABEL}_di_{self.tag}_single_node"
+
+    @property
+    def cores_used(self) -> int:
+        return (self.num_prefill + self.num_decode) * self.tp
+
+
+# Keep (P + D) * TP <= 64. Prefill TP must equal decode TP unless the model
+# implements decode-context parallelism: the NIXL connector admits
+# prefill TP > decode TP only with DCP.
+TOPOLOGIES = {
+    {{TOPOLOGIES}}
+}
+
+
+def _artifacts_dir(label: str) -> str:
+    if _WORKLOAD_OUTPUT:
+        return os.path.join(_WORKLOAD_OUTPUT, label)
+    return tempfile.mkdtemp(prefix=f"{label}_")
+
+
+def _make_bench_request_fn(artifacts_dir, local_batch_sweep, decode_replicas, tag):
+    """Run ``vllm bench serve`` through the DI proxy at local_batch * decode_replicas."""
+
+    def request_fn(served_model, proxy_port, max_tokens, num_requests):
+        results = {}
+        for local_batch in local_batch_sweep:
+            concurrency = local_batch * decode_replicas
+            results[local_batch] = run_bench(
+                f"""
+                vllm bench serve
+                    --base-url http://localhost:{proxy_port}
+                    --model {served_model}
+                    --dataset-name random
+                    --random-input-len {INPUT_LEN}
+                    --random-output-len {OUTPUT_LEN}
+                    --random-range-ratio {RANGE_RATIO}
+                    --seed {SEED}
+                    --num-prompts {max(concurrency * 10, 20)}
+                    --max-concurrency {concurrency}
+                    --num-warmups {max(concurrency, 4)}
+                    --ignore-eos
+                    --temperature 0
+                    --percentile-metrics ttft,tpot,itl
+                    --result-dir {artifacts_dir}/performance
+                    --result-filename bench_di_{tag}_bs{local_batch}.json
+                """,
+                timeout=18000,
+            )
+            logger.info("DI %s bs%d: %s", tag, local_batch, results[local_batch])
+        return results
+
+    return request_fn
+
+
+def _build_cfgs(topo: Topology, model: str):
+    """Engine ``i`` (prefill first) takes cores ``[i*tp, i*tp+tp-1]``, HTTP port
+    ``base + role_index``, and NIXL side-channel port ``5559 + i*100``."""
+    max_batch = max(topo.batch_sweep)
+
+    def build(role: str, role_index: int, global_index: int) -> OnlineCfg:
+        low = global_index * topo.tp
+        base_port = PREFILL_BASE_PORT if role == "prefill" else DECODE_BASE_PORT
+        suffix = f"-{role_index}" if topo.num_decode > 1 else ""
+        return OnlineCfg(
+            name=f"di-{role}{suffix}",
+            model=model,
+            tp_degree=topo.tp,
+            dp_degree=1,
+            batch_size=max_batch,
+            max_model_len=MAX_MODEL_LEN,
+            max_tokens=OUTPUT_LEN,
+            port=base_port + role_index,
+            cores=f"{low}-{low + topo.tp - 1}",
+            block_size=BLOCK_SIZE,
+            max_num_batched_tokens=MAX_NUM_BATCHED_TOKENS,
+            enable_prefix_caching=False,
+            server_ready_timeout=SERVER_READY_TIMEOUT,{{EXTRA_ONLINE_CFG_FIELDS}}
+            additional_config={
+                "nixl_side_channel_port": BASE_NIXL_PORT + global_index * 100,
+                "neuron_config": {
+                    "num_batched_tokens_buckets": [MAX_NUM_BATCHED_TOKENS],
+                    "num_seqs_buckets": [
+                        b for b in (1, 2, 4, 8, 16, 32) if b <= max_batch
+                    ],{{EXTRA_NEURON_CONFIG}}
+                },
+            },
+            # A distinct engine_id per server, so NIXL tracks each handshake.
+            kv_transfer_config={
+                "kv_connector": KV_CONNECTOR,
+                "kv_role": "kv_both",
+                # NixlConnector rejects "neuron"; LIBFABRIC does the transport.
+                "kv_buffer_device": "cuda",
+                "engine_id": str(
+                    uuid.uuid5(uuid.NAMESPACE_URL, f"{topo.tag}-{role}-{role_index}")
+                ),
+                "kv_connector_extra_config": {"backends": ["LIBFABRIC"]},
+            },
+        )
+
+    prefill = [build("prefill", i, i) for i in range(topo.num_prefill)]
+    decode = [build("decode", i, topo.num_prefill + i) for i in range(topo.num_decode)]
+    return prefill, decode
+
+
+def _run_di_throughput(key: str):
+    topo = TOPOLOGIES[key]
+    assert topo.cores_used <= 64, f"{key} needs {topo.cores_used} cores"
+    prefill_cfgs, decode_cfgs = _build_cfgs(topo, get_model_checkpoint(MODEL_ID))
+    decode_replicas = sum((c.dp_degree or 1) for c in decode_cfgs)
+    topology = topology_from_config_list(
+        prefill_cfgs + decode_cfgs, proxy_port=PROXY_PORT
+    )
+    request_fn = _make_bench_request_fn(
+        _artifacts_dir(topo.label), list(topo.batch_sweep), decode_replicas, topo.tag
+    )
+    return run_di_single_node(topology, request_fn=request_fn)
+
+
+@pytest.mark.parametrize("key", list(TOPOLOGIES))
+@pytest.mark.timeout(18000)
+def test_di_throughput_single_node(key):
+    _run_di_throughput(key)

@@ -1,0 +1,36 @@
+{
+  "_comment": "Trainium3 constants for one LNC1 logical NeuronCore on a 16-chip, 128-physical-core node. Per-rank BF16 TE, HBM bandwidth, and HBM capacity are planner accounting shares obtained by dividing the published per-chip ceilings across eight LNC1 ranks.",
+  "_sources": {
+    "architecture": "https://awsdocs-neuron.readthedocs-hosted.com/en/latest/about-neuron/arch/neuron-hardware/trainium3.html",
+    "logical_neuroncore": "https://awsdocs-neuron.readthedocs-hosted.com/en/latest/about-neuron/arch/neuron-features/logical-neuroncore-config.html",
+    "ultraserver_fabric": "https://aws.amazon.com/ai/machine-learning/trainium/ultraservers/"
+  },
+  "_lnc1_derivation": {
+    "physical_cores_per_chip": 8,
+    "chips_per_node": 16,
+    "physical_cores_per_logical_core": 1,
+    "logical_cores_per_chip": 8,
+    "physical_cores_per_node": 128,
+    "bf16_te_peak_flops_per_chip": 671e12,
+    "hbm_bw_bytes_per_s_per_chip": 4.9e12,
+    "hbm_capacity_gib_per_chip": 144,
+    "neuronlink_bytes_per_s_per_chip": 2.56e12,
+    "neuronswitch_all_to_all_bytes_per_s_per_chip": 2e12
+  },
+  "_normalization_comment": "These equal-share values preserve the published chip and node aggregate ceilings. They do not assert that every LNC1 rank owns an independently isolated HBM bank; replace the HBM rate with a profiler-derived value if one becomes available.",
+  "_bound_convention": "The Trn3 roofline uses published hardware ceilings. 671 TFLOP/s per chip over eight physical cores implies 83.875 TFLOP/s per LNC1 core and a 2.56 GHz tensor-engine clock (128 x 128 x 2 FLOP/MAC x 2.56 GHz). A profiled development host reported 2.4 GHz, so measured kernels on that host can sit below this bound for clock reasons.",
+  "_comparison_to_trn2": "The existing Trn2 target uses its profiler-metadata ceiling rather than the published specification. This file deliberately keeps the Trn3 hardware bound at the published ceiling; device-specific readouts belong in evaluation artifacts, not in this portable target.",
+  "_topology_comment": "Trainium3 UltraServers use NeuronSwitch-v1 all-to-all connectivity over NeuronLink-v4. The published 2 TB/s per-chip all-to-all rate is used as the analytical switched-fabric ceiling; the empirical collective wrapper takes precedence wherever a measured rank/size curve exists.",
+  "_cross_node_comment": "The planner is single-node only. link_bw_cross_node_bytes_per_s is intentionally null rather than inventing an unused EFA constant.",
+  "te_peak_flops": 83.875e12,
+  "hbm_bw_bytes_per_s": 612.5e9,
+  "link_bw_within_node_bytes_per_s": 2.56e12,
+  "link_bw_cross_node_bytes_per_s": null,
+  "cores_per_node": 128,
+  "physical_cores_per_node": 128,
+  "hbm_capacity_bytes_per_core": 19327352832,
+  "topology": "switched",
+  "bisection_bw_bytes_per_s": 2e12,
+  "lnc": 1,
+  "neuroncores_per_chip": 8
+}

@@ -249,7 +249,7 @@ if __name__ == "__main__":
 Click the links to download source code of the kernels and the testing code
 discussed in this tutorial.
 
-* NKI baremetal implementation: [`transpose2d_nki_kernels.py`](../../downloads/transpose2d_nki_kernels.py)
+* NKI standalone implementation (an `@nki.jit` kernel called directly on NumPy arrays): [`transpose2d_nki_kernels.py`](../../downloads/transpose2d_nki_kernels.py)
 
 * 
 PyTorch implementation: [`transpose2d_torch.py`](../../downloads/transpose2d_torch.py)
@@ -267,7 +267,7 @@ You can also view the source code in the GitHub repository [nki_samples](https:/
 
 ### Example usage of the scripts:
 
-Run NKI baremetal implementation:
+Run the NKI standalone implementation:
 
 
 ```python

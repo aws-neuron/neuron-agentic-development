@@ -1,0 +1,20 @@
+{
+  "_comment": "Trainium3 LNC1 constants with the measured collective calibration of trn3_collectives_lnc1.json: the ect-trn-perf-bot nightlies (the 128-rank AllReduce, AllGather, ReduceScatter, AllToAll and AllToAllV, the 8- and 16-rank AllReduces, the 8-rank AllToAll and the 16-rank stride-8 AllGather) plus the planner's own provisional nccom-test records for the 32- and 64-rank AllReduces, which the weekly trn3pds_32r/64r_lnc1_allinc_so suites will replace, each record with its source. Hardware ceilings match trn3_constants.json; a group or size no record covers uses the analytical fallback.",
+  "_sources": {
+    "architecture": "https://awsdocs-neuron.readthedocs-hosted.com/en/latest/about-neuron/arch/neuron-hardware/trainium3.html",
+    "logical_neuroncore": "https://awsdocs-neuron.readthedocs-hosted.com/en/latest/about-neuron/arch/neuron-features/logical-neuroncore-config.html",
+    "ultraserver_fabric": "https://aws.amazon.com/ai/machine-learning/trainium/ultraservers/"
+  },
+  "te_peak_flops": 83.875e12,
+  "hbm_bw_bytes_per_s": 612.5e9,
+  "link_bw_within_node_bytes_per_s": 2.56e12,
+  "link_bw_cross_node_bytes_per_s": null,
+  "cores_per_node": 128,
+  "physical_cores_per_node": 128,
+  "hbm_capacity_bytes_per_core": 19327352832,
+  "topology": "switched",
+  "bisection_bw_bytes_per_s": 2e12,
+  "lnc": 1,
+  "collective_calibration": "trn3_collectives_lnc1.json",
+  "neuroncores_per_chip": 8
+}

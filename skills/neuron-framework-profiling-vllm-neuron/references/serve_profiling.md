@@ -51,7 +51,7 @@ cd "$VLLM_NEURON_DIR"
 RUN=decode_profile
 PROFILE_DIR="$NEURON_PROJECT_ROOT/agent_artifacts/profiles/$RUN"
 
-vllm serve "$HF_HOME/<model>" \
+vllm serve "$HF_HOME/<model>" --host 127.0.0.1 \
   --tensor-parallel-size 16 \
   --max-model-len 1024 --max-num-seqs 4 \
   --gpu-memory-utilization 0.6 \
@@ -71,12 +71,16 @@ vllm serve "$HF_HOME/<model>" \
   > /tmp/$RUN.log 2>&1 &
 ```
 
-- `--gpu-memory-utilization 0.6` leaves HBM for the profiler pool (~3.4 GB + 128
-  MB/core). Raise it if the model is small; lower it (≈0.3) for MoE.
+- `--gpu-memory-utilization 0.6` in this example is the **planned** serving config that
+  leaves HBM for the profiler buffers. When profiling an existing service, keep its
+  value; never change it to make room for the profiler
+  (see [Making room for the profiler](#making-room-for-the-profiler-on-large-models)).
 - `neuron_cores: [0]` profiles only rank 0. Add more ranks to compare across TP
   ranks (e.g. to check collective imbalance).
-- `delay_iterations: 3` / `max_iterations: 5` capture a short steady-state decode
-  window. Scale `delay` up with batch size (≈10 at batch 8).
+- `delay_iterations: 3` / `max_iterations: 5` capture a short decode window for a
+  quick interactive look at small batch. Do not rely on a count-based delay for a
+  phase-pure or timing capture. Choose the arming from the table in
+  [Capturing steady-state decode](#capturing-steady-state-decode).
 
 ### 2. Wait for warmup
 
@@ -143,20 +147,61 @@ collective ops survive). To capture decode:
 
 - Use **`delay_iterations`** to skip past prefill/warmup so `nrt_inspect_begin`
   fires **mid-decode** with an empty buffer, and **`max_iterations`** to auto-stop.
-- **`delay_iterations` must scale with batch size** — decode dispatches more work
-  per iteration at higher batch. Observed working values: `delay_iterations=3` at
-  batch 4; `delay_iterations=10` at batch 8. At batch 8 with `delay=3` the buffer
-  still overflowed and decode coverage was zero.
+- **A count-based `delay_iterations` is a heuristic, not a rule.** Observed: `3` worked
+  at batch 4, and at batch 8 `delay=3` overflowed the buffer, so `10` was used. The count to
+  steady state is not stable at production batch sizes
+  ([profiling_attempts.md #14](profiling_attempts.md#14-delay_iterations-vs-log-poll-for-decode-steady-state)).
+
+Both counters count `execute_model` calls after `/start_profile`, whatever they run:
+`delay_iterations=D` starts recording on the (D+1)-th call (`0`: the next one), and
+`max_iterations=M` auto-stops after M recorded calls. **`max_iterations=0` means no
+auto-stop**: the window lasts until `/stop_profile` and is bounded only by the profiler
+buffers, so keep such windows short. Calls that run no target NEFF also count: KV-wait
+barrier steps on a DI decode role, and zero-token KV-drain steps on a DI prefill role.
+
+Choose the arming from this table:
+
+| Goal | Arming | Window |
+|---|---|---|
+| Colocated server, phase purity (decode only) | Log-poll trigger with `delay_iterations=0` ([next section](#isolating-decode-via-log-triggered-start_profile)). Arming waits until steady state is observed. | `max_iterations=2` |
+| Timing a round (any topology) | `delay_iterations >= 1`, or `delay=0` and reject the cold first execution after ingest | `max_iterations >= 3`, so 2 complete warm executions remain (`>= 4` multi-node) |
+| Decode role of a DI deployment (`kv_consumer`) | From the observed count `N` of target-NEFF executions in the window: `1 <= delay < N` and `delay + max <= N`. The log-poll trigger does not apply ([DI role](#profiling-a-di-deployment)). | `max_iterations >= 4` |
+| Prefill role of a DI deployment (`kv_producer`) | `delay=0, max=0`: `/start_profile` while idle, send the prompts, `/stop_profile` after they return (`profile_run.py --arm-prefill`). With `max >= 2` the zero-token KV-drain steps between prefills use up the count (measured: `max=2` recorded 1 of 4 queued prefills; [why](#profiling-a-di-deployment)). Do not use `max=1` either: vllm-neuron's `test/profiles/test_device_vs_system_prefill.py` does, but on gemma-4-31B TP16 the count was reached at dispatch and the stop cut the execution (2.5 M and 3.7 M of 8.86 M instructions in two runs, `ExecutionInfo` start/end NaN). | 4+ prompts for timing, so that 2 complete executions remain; 1 prompt for a one-off device-vs-system check. [Enough INSTRUCTION buffer](#making-room-for-the-profiler-on-large-models) |
+| The worker logs `Failed to start profiler: status=1005 Execution Locked` (or the same on stop) | A delayed start or stop landed while an execution was in flight (async scheduling). Relaunch with `delay_iterations=0`, `max_iterations=0`. Send `/start_profile` and `/stop_profile` both while the server is idle, and run the workload between them. | The profiler buffers end the device trace ([traps](traps.md#truncated-executions-and-the-instruction-buffer)). Bound the workload (short OSL), and reject the cold first and the cut last execution. |
+
+Rules for every row:
+
+- **The first recorded execution can be cold.** It can carry the launch barrier and cold
+  collectives (measured: a 180 ms round against ~67 ms steady). The trace is correct, but
+  the round is not representative. Use `delay >= 1` for timing, or reject the round with
+  `capture_checks.cold_capture_verdict`.
+- **Under async scheduling the first and last recorded executions can be partial.** The
+  profiler starts and stops while an execution is in flight. Count only complete
+  executions (`cold_capture_verdict` marks partial ones `truncated`).
+- **The profiler config is fixed at launch.** A per-session override in the
+  `/start_profile` body returns HTTP 500. Each change of `delay_iterations`,
+  `max_iterations`, `activities` or a `NEURON_RT_PROFILE_BUF_*` value needs a relaunch.
+  The profiler config is not in the compile key, so the relaunch is warm (about 3.5 min
+  for gemma4 TP16).
+- **`/start_profile` returns 200 even when the profiler did not start.** The API logs
+  "Profiler started." and the worker logs `Failed to start profiler`. Confirm that new
+  files appear in `output_dir`.
 - **Keep `max_iterations` small (≈5, not 25/50).** A large window produces a
   multi-GB NTFF that can take 1–2 h and ~40 GB RAM to ingest — and can silently
   emit 0-byte parquet. See
   [traps.md → session NTFF too large to ingest](traps.md#session-ntff-too-large-to-ingest).
-- **Do not set `max_iterations=1` either.** The NTFF is emitted, but the analysis
+- **Do not set `max_iterations=1` for analysis.** The NTFF is emitted, but the analysis
   skill's `CcOp.parquet` (aggregated collective-op table) is empty — pairing
   CcInstruction BEGIN/END events across an all-reduce/all-gather requires ≥2
   recorded iterations. `max_iterations=2` is the smallest value that preserves
   collective-op analysis. Verified on Gemma4-31B TP=16 (max=1 → no `CcOp.parquet`;
-  max=2 → aggregation works).
+  max=2 → aggregation works). Timing claims need 2 accepted executions; a single warm
+  execution is enough only for a deterministic check such as device time = system time
+  of one batch-1 prefill.
+- **The profiler's "Starting profiler after delay", "Max profiling iterations reached"
+  and "Profiler stopped successfully" lines are logged once per server process.** A
+  driver that waits for them misses every later window. Wait for the per-window
+  `neuron_profiler.py … Neuron profiling stopped` line instead.
 
 ## Isolating decode via log-triggered `/start_profile`
 
@@ -202,26 +247,41 @@ Prefill is one iteration long, so `delay_iterations` cannot help — arming afte
 the prefill dispatch means you've missed it. Isolate prefill by triggering the
 profiler while the server is **idle**, then firing a one-shot workload:
 
-1. Launch the server as above (`delay_iterations: 0`, `max_iterations: 2` — the
-   `max` here is defensive, not the stop trigger). Wait for READY. **Do NOT send
-   any warmup requests.**
+1. Launch the server as above (`delay_iterations: 0`; the driver's colocated launch
+   uses `max_iterations: 2`, a DI prefill role needs `0`, see the
+   [arming table](#capturing-steady-state-decode)). Wait for READY.
+   Warm before arming: the server's startup warmup covers the bucket; optionally send
+   1-2 unprofiled requests (through the proxy under DI, never multi-token straight to
+   prefill) and wait until they finish. Requests sent before `/start_profile` do not
+   advance the counter. The driver sends `workload.prefill_warmups` (env
+   `PREFILL_WARMUPS`, default 1) OSL=1 requests with a different seed first; measured: in
+   4 of 4 windows the warmup was not in the capture. `cold_capture_verdict` still rejects
+   a cold first execution (measured with no extra warmup: first execution 735.1 ms
+   against 737.0 / 733.5 ms).
 2. `curl -X POST http://localhost:8000/start_profile`. The profiler is armed;
    the iteration counter stays at 0 because no `execute_model` is running.
 3. Fire ONE synchronous request with `vllm bench serve --num-warmups 0
    --num-prompts 1 --max-concurrency 1 --random-output-len 1`. The next
    `execute_model` after the request lands is the prefill dispatch — the counter
    ticks to 1, the profiler records the iteration, and the request returns
-   (~250 ms for ISL=8192 on Gemma4).
+   (measured device rounds at ISL=8192: ~250 ms for a reduced Gemma4, 735 ms for
+   gemma-4-31B TP16).
 4. `curl -X POST http://localhost:8000/stop_profile` **immediately** when the
-   bench command returns. The stop is now the trigger — the max-counter is only
-   a safety net.
+   bench command returns, and also when anything between start and stop fails: with
+   `max_iterations: 0` nothing else ends the window. The driver sends it in a `finally`.
 
 Why OSL=1 and not OSL=0: OSL=0 is rejected by vLLM. OSL=1 is exactly one
 iteration — the prefill pass emits the first output token itself via on-device
-sampling; there is no separate decode step for the sampled token. Post-hoc,
-`trace_info.pb` will list both the prefill NEFF and the BS=1 decode NEFF hashes
+sampling; there is no separate decode step for the sampled token. On a colocated
+server `trace_info.pb` will list both the prefill NEFF and the BS=1 decode NEFF hashes
 (the BS=1 graph gets warmed by the request even if no decode iteration executes);
-filter by the prefill NEFF hash when ingesting.
+filter by the prefill NEFF hash when ingesting. A DI `kv_producer` compiles and runs
+only the prefill NEFF.
+
+One request gives one execution: enough for structure, not for a timing claim, which
+needs 2 accepted executions. For timing, use the DI prefill row of the arming table
+(several prompts, explicit stop). A prefill execution larger than the INSTRUCTION
+buffer is never recorded whole ([making room](#making-room-for-the-profiler-on-large-models)).
 
 Runnable script: [run_profile_prefill.sh](run_profile_prefill.sh) — a thin shim over
 [`profile_run.py`](profile_run.py) `--phase prefill` (same `safe_serve.py`-managed
@@ -233,7 +293,7 @@ Set `activities: ["system_profile"]` in the `neuron_profiler` block to emit only
 the system-trace `.pb` files (`ntrace.pb`, `trace_info.pb`, plus
 `cpu_util.pb` / `host_mem.pb` if listed) with **no NTFF and no profiler HBM
 pool**. Use this when you want end-to-end dispatch, collective, and host-side
-timing without the device profiler's ~3.4 GB + 128 MB/core buffer footprint —
+timing without the device profiler's buffer footprint —
 e.g. on a full-HBM model where the profiler pool won't fit, or when you only
 need cross-rank correlation across a longer session. `activities:
 ["device_profile"]` is the symmetric option (NTFF only, no system trace).
@@ -241,11 +301,10 @@ The two isolation recipes above always request both.
 
 ## Making room for the profiler on large models
 
-The device profiler needs headroom — roughly a **~3.4 GB pool + ~128 MB
-notification buffer per profiled core**. On a near-full-HBM model there may be no
-room, and **profiler start is best-effort**: generation succeeds while **no NTFF
-is written** (the output dir stays tiny, ~a few hundred KB). Watch for this
-signature in the log:
+The device profiler needs HBM for its buffers on each profiled core. On a near-full-HBM
+model there may be no room, and **profiler start is best-effort**: generation succeeds,
+`/start_profile` returns 200, and **no NTFF is written** (the output dir stays at a few
+hundred KB). Watch for this signature in the worker log:
 
 ```
 NRT:nrt_profile_notification_subscribe_nc failed to subscribe to notification type N
@@ -253,13 +312,86 @@ TDRV:log_dev_mem Failed to allocate 128.000MB (usage: profiler buffers)
 Failed to start profiler ... status=4 message=Allocation Failure
 ```
 
-**Fix: lower `--gpu-memory-utilization`** to carve out the pool (≈0.6 for dense,
-≈0.3 for MoE). This is why a full model *can* be profiled directly (see
-[reduced_and_full_model.md → Profiling the full model](reduced_and_full_model.md#profiling-the-full-model)).
-Note that changing `gpu_memory_utilization` (or block counts) changes
-`num_gpu_blocks` → a new KV shape → a **new decode-graph hash → a cold
-recompile**; profile from a warm cache where possible, or accept the one-time
-recompile.
+**Never change the serving config to make room for the profiler.** The profiled system
+must be the benchmarked system. `gpu_memory_utilization`, block counts
+(`num_gpu_blocks_override`), `max_model_len`, `max_num_seqs`, the block size and the
+bucket set each change `num_gpu_blocks` or the graph set → a new KV shape → a **new
+decode-graph hash → a cold recompile**, and a different operating point.
+The driver reports a profiler allocation failure as `failure.json` class `oom`, stage
+`profiler_buffer` ([failure_handback.md](failure_handback.md)).
+
+Make room on the profiler side only, in this order. Each step is a warm relaunch
+(the profiler settings are read at launch and are not in the compile key):
+
+1. **Resize the profiler buffers.** The runtime reads `NEURON_RT_PROFILE_BUF_<TYPE>_MB`
+   at init, for each type: `EVENT`, `INSTRUCTION`, `DMA`, `H2D_DMA`, `THROTTLE`,
+   `CC_CORE_INSTRUCTION`, `CC_CORE_EVENT`. The NTFF size follows them.
+   - **Too small for the graph:** the default `INSTRUCTION` buffer holds 2^23
+     instructions per profiled core. A gemma-4-31B TP16 prefill execution has 8.86 M, so
+     no complete one is recorded. `INSTRUCTION=512` (2^25) recorded 3 complete
+     executions (NTFF 6.1 GB; ingest needed ~200 GB RAM). Raising `EVENT` does not raise
+     the instruction cap.
+   - **Too big for the free HBM:** on gemma4 TP16 decode, trn2 at LNC=2, the defaults
+     needed more than the ~4.6 GiB free per LNC (4.445 GB allocated, then a 128 MB
+     allocation failed). `H2D_DMA=0` alone was not enough, and `DMA` at its default
+     failed again. `H2D_DMA=0, DMA=32, THROTTLE=16` fit; 3 of its 5 decode NTFFs
+     ingested, the other 2 hit the ingest panic below. A smaller `DMA` buffer leaves
+     the DMA tables partial.
+   - **Do not shrink `CC_CORE_INSTRUCTION` or `CC_CORE_EVENT`.** At 32 MB they fit, but
+     neuron-explorer 2.33 cannot ingest the NTFF (`panic: Unknown Block ID`). The same
+     panic also hits some captures with these at their defaults: take another window on
+     the same server before changing buffers
+     ([traps](traps.md#ntff-ingest-panics-with-unknown-block-id)).
+2. **Fewer profiled ranks** (`neuron_cores`; all ranks still run) and the smallest
+   `max_iterations` the capture needs.
+3. **[System-only capture](#system-only-capture-device-profile-disabled)**, which needs
+   no device buffers. It gives device rounds, collective timing and host gaps, not
+   per-engine or per-layer attribution.
+
+If none of these gives the data the task needs, **stop and hand back** (two attempts per
+failure signature). Report the failure signature, the free HBM per core and what you
+tried. Give the serving-config levers **as options for the caller**, each with its cost:
+
+| Option | Effect on the measured system | Cost |
+|---|---|---|
+| Lower `gpu_memory_utilization` | fewer KV blocks, lower maximum concurrency. Frees no HBM when `num_gpu_blocks_override` is pinned, so do not offer it then. Ignored on vllm-neuron with the KV headroom budget: offer the next row instead. | new KV shape: cold recompile; on DI, check the KV layout against the other role |
+| Raise `VLLM_NEURON_RESERVED_HEADROOM_GIB` (vllm-neuron with the KV headroom budget) | smaller KV pool, lower maximum concurrency | new KV shape: cold recompile; on DI, check the KV layout against the other role |
+| Smaller `max_model_len` or fewer buckets | a different graph set; long contexts are not covered | recompile |
+| Smaller `num_gpu_blocks_override` / `max_num_seqs` | lower capacity; occupancy effects are not representative | recompile |
+
+**Newer vllm-neuron ignores `gpu_memory_utilization`.** If the server log says "Neuron uses a
+KV cache headroom budget" (and reports "NEURON KV cache size"), gmu is forced to 1.0 and the
+KV pool is `HBM − weights − VLLM_NEURON_RESERVED_HEADROOM_GIB` (default 4 GiB; the native
+route also reads `VLLM_NEURON_RESERVED_HEADROOM_GIB_NATIVE` when set). Raising the headroom is
+then the KV lever to offer: 12 GiB left room for a live device-profile capture of a 120B MoE
+prefill on 36 GiB trn3 ranks, where 8 GiB was enough for plain serving.
+
+Under a campaign controller these are granted config axes, decided in the plan before the
+first compile, not mid-run. If the caller approves a change, set
+`capture_context.serving_config_changed_for_profiling: true`, state the changed values in
+the report, and do not compare the profile with benchmarks of the unchanged config
+without saying so.
+
+**Estimate the need when the caller plans the config.** Budget more than 4.6 GB per
+profiled LNC on trn2 at LNC=2 with default buffers (measured: 4.445 GB, then a failed
+128 MB allocation), and about 3.4 GB + 128 MB per core elsewhere:
+
+```
+available_per_core = (HBM_per_device / cores_per_device) × util − weights_per_core − KV_per_core
+```
+
+**Check that the profiler started on the first armed request**, not after the whole
+benchmark: grep the worker log for the allocation-failure lines above, and confirm the
+output dir is growing. The sysfs `memory_usage` counters do not include the profiler
+buffers (they did not move when the profiler started), so they cannot show whether the
+buffers fit.
+
+**Let the capture's purpose set the occupancy.** For **structure** (which kernels run,
+in what order, on which engines, whether the expected fast path engaged), a
+low-occupancy capture is valid. For **magnitudes** that will rank levers or support a
+per-item cost, occupancy must match the served point. A capture taken at reduced
+occupancy must say so in its hand-off (see SKILL.md → *Verify the capture before
+handing it off*), and must not back a per-item or lever-ranking claim.
 
 ## Output layout (Method 1)
 
@@ -267,15 +399,15 @@ recompile.
 $NEURON_PROJECT_ROOT/agent_artifacts/profiles/<run_name>/
 ├── manifest.json                        ← resolved paths + NEFF hashes (isolation recipes)
 ├── output/                              (= neuron_profiler.output_dir)
-│   ├── i-<instance>_pid_<pid>/<timestamp>/
-│   │   ├── profile_nc_0_session_0.ntff  ← device trace (NTFF)
+│   ├── i-<instance>_pid_<pid>/<timestamp>/  ← ONE profiling window (one per start/stop)
+│   │   ├── profile_nc_0_session_0.ntff  ← device trace; N in _session_<N> counts this
+│   │   │                                   server's windows (next window: a new <timestamp>/)
 │   │   ├── ntrace.pb                    ← system trace
 │   │   ├── trace_info.pb                ← trace metadata
 │   │   ├── cpu_util.pb                  ← only if "cpu_util" in activities
 │   │   └── host_mem.pb                  ← only if "host_memory" in activities
 │   └── neffs/
-│       ├── graph_<hash1>.neff           ← NEFFs auto-copied from compile cache
-│       └── graph_<hash2>.neff
+│       └── <xx>/<yy>/<hash>.neff        ← NEFFs auto-copied from compile cache (cache-key name)
 └── bench_c<N>.json (or bench_prefill.json)  ← workload metrics from vllm bench serve
 ```
 
@@ -335,6 +467,15 @@ owners:
   warm-cache miss or a behavioural delta. (`--dry-run` echoes `model_env` too, so a master
   can verify the flags it intends to hand off before spending a device.)
 
+  Optional **`capture`** block: `{"target_neff_hash": "<hex or NEFF path>", "context":
+  {...}}` (or env `PROFILE_TARGET_NEFF_HASH`). When the target is set, `validate_capture`
+  fails a capture whose new `trace_info.pb` does not name that NEFF, and the manifest prefers
+  the session directory that holds it. `trace_info.pb` names a NEFF by md5 of its bytes after
+  the 1024-byte header, not by its cache key. A cache-key target works when its NEFF is under
+  `neffs/`; see SKILL.md → *Verify the capture before handing it off*. `context` adds
+  caller-known fields to `manifest.json` `capture_context`. The block is capture apparatus,
+  not a serving axis, so it lives outside `serve_config`.
+
 - **`manifest.json` — the handoff-OUT artifact, written at TEARDOWN.** It **resolves the two
   nested-glob paths** every downstream consumer would otherwise expand:
   `i-<instance>_pid_<pid>/<timestamp>/` on the raw side (the `<timestamp>` is a unix-ns int
@@ -359,9 +500,26 @@ owners:
       "neff_dir": "/absolute/.../output/neffs"
     },
     "neff_hashes": ["<hex>", ...],
+    "target_neff_hash": "<hex>" | null,
+    "capture_context": { ... },               // what was running; see below
     "bench_result_json": "/absolute/.../bench_c<N>.json"
   }
   ```
+
+  `capture_context` records what was running during the capture. Without it, nobody can
+  tell a warmup trace from a served round. The driver fills `profiler_config`
+  (delay/max), `activities`, `neuron_cores`, `profiler_buffer_env`
+  (`NEURON_RT_PROFILE_BUF_*`), `kv_connector`, `kv_role` and
+  `serving_config_changed_for_profiling: false`. Add the rest in `capture.context` or with
+  `--validate --context`: `role`, `profiled_node`, `nodes`, `workload_kind` (real request,
+  warmup or synthetic), `context_tokens`, `active_slots`, `max_slots`,
+  `kv_transfer_in_flight`, `observed_target_execs_in_window`, `server_round_ms` and
+  `server_round_source` (client ITL p50 or the engine step log, from the same run; for a
+  prefill role, the direct `max_tokens=1` TTFT), `complete_round_instructions` (from a
+  capture with complete rounds), `complete_executions` and `attempts`.
+  `cold_capture_verdict` compares device rounds with `server_round_ms` and instruction
+  counts with `complete_round_instructions`. `--validate` records the driver's fields as
+  `"unknown"` unless `--context` gives them.
 
 Downstream consumers (the analysis skill, human operators, the eval harness) should **read
 `manifest.json` first** for the profile artifacts, and follow its `run_spec` back-reference
@@ -424,8 +582,9 @@ NEFFs are auto-copied from the local compile cache
 (`get_neuron_compile_cache_dir()`, default `~/.cache/vllm/neuron/compile_cache`,
 or `/tmp/vllm_neuron_wdir_$USER/neuron/compile_cache` when `$HOME` is on NFS) so
 Neuron Explorer can correlate device profiles with NEFF instruction data. The
-Method-1 layout uses `neffs/graph_<hash>.neff` — the `neff_<id>_vnc_0.neff`
-naming and the capture `sed` regex in Method 2 do **not** apply here.
+Method-1 layout is nested, `neffs/<xx>/<yy>/<hash>.neff`, named by the cache key (plus
+small `barrier_*.neff` files). The `neff_<id>_vnc_0.neff` naming and the capture `sed`
+regex in Method 2 do **not** apply here. A system-only capture copies no NEFFs.
 
 > Note: only the NTFF + `ntrace.pb` reliably carry the real data;
 > `cpu_util.pb` / `host_mem.pb` sometimes come back 0 bytes in serve captures.
@@ -460,44 +619,133 @@ llm.generate(["prompt"] * 4, SamplingParams(max_tokens=256))
 llm.stop_profile()
 ```
 
-Same `delay/max_iterations` decode-capture semantics apply. Set
-`gpu_memory_utilization` low enough to leave room for profiler buffers.
+Same `delay/max_iterations` decode-capture semantics apply. Profiler-buffer room must come
+from the planned serving config or from the profiler-side levers above; the profiling
+agent does not lower `gpu_memory_utilization` itself.
 
 ---
 
-## Disaggregated inference (DI) — OUT OF SCOPE, retained for reference only
+## Profiling a DI deployment
 
-> **Do not use this section to plan, configure, or recommend a deployment.**
-> Serving is single-node and colocated: one replica serves both prefill and decode
-> within one node. Disaggregated inference, split prefill/decode pools, xPyD
-> topologies, and any multi-node or multi-instance arrangement are out of scope and
-> must never be suggested. This section is kept only to explain the multi-backend
-> profile-toggle mechanism should you encounter a pre-existing DI deployment; it is
-> not a supported configuration to create.
+Profile a disaggregated (DI) deployment only when it already exists and the user directs
+you to; never plan, size or recommend one. In DI, the prefill and decode roles are
+separate `vllm serve` instances, and a KV connector (NIXL, which the platform rewrites to
+`NeuronNixlConnector`) moves the KV between them. This applies to single-node 1P1D (each
+role pinned to its own devices) and to multi-node roles. Measured on gemma-4-31B TP16
+1P1D: each role alone, and both in one run.
 
-In DI, prefill and decode run as separate `vllm serve` instances (possibly on
-different hosts), each with its own `/start_profile` / `/stop_profile`. There is
-no built-in atomic cross-server profile toggle.
+- **Profile the role's own server.** Put `--profiler-config` and `neuron_profiler` on the
+  role you profile. Launch a role you do not profile without them.
+- **Nothing to isolate.** A `kv_consumer` server runs only decode, and a `kv_producer`
+  server compiles and runs only the prefill NEFF. A `kv_both` server runs both phases,
+  so treat it as a colocated server.
+- **Keep the connector.** The server's `kv_transfer_config` must be the deployment's
+  own. Do not use the decode-isolation fallback: it replaces the connector, and
+  [decode_isolation.py](decode_isolation.py) refuses to do so.
+- **Arm each role on its own port**, with that role's row of the
+  [arming table](#capturing-steady-state-decode):
+  - **Decode:** a window from the observed count `N` of target-NEFF executions (from a
+    system-only capture; for live decode traffic `N` is about the OSL per wave). While
+    KV arrives the decode role runs barrier NEFFs, and those steps count.
+  - **Prefill:** `delay=0, max=0`; start while idle, send the prompts, stop after they
+    return. While finished requests wait for decode to read their KV, the producer runs
+    zero-token steps that advance the counters, so any count can end the window early.
+    Why it steps (vLLM v0.29.0 and vllm-neuron): on the P node the NIXL scheduler
+    connector's `request_finished` (`nixl/pull_scheduler.py`) returns
+    `delay_free_blocks=True`; the scheduler's `has_finished_requests`
+    (`v1/core/sched/scheduler.py`) stays True while such requests hold blocks (always
+    False without a connector, so a colocated server sleeps); `has_work`
+    (`v1/engine/core.py`) keeps stepping; vllm-neuron's `NeuronWorker.execute_model`
+    calls `_profiler.step()` before the runner, and `neuron_model_runner_v2.py` answers a
+    zero-token step with `kv_connector.no_forward()`, which polls NIXL for decode's
+    read-done notifications (`base_worker.get_finished`). Decode mirrors this while a
+    request is `WAITING_FOR_REMOTE_KVS`. A prefill larger than the INSTRUCTION buffer is
+    never recorded whole ([making room](#making-room-for-the-profiler-on-large-models)).
+  - **Both roles at once** works from the same traffic: start prefill while idle, start
+    decode at steady state, stop both after the traffic returns.
+- **Do not arm through the proxy.** `toy_proxy_server.py` forwards `/start_profile` and
+  `/stop_profile` to every backend, but it answers HTTP 500 even when all of them started
+  (vLLM returns an empty 200 body and the proxy parses it as JSON). If one backend has no
+  profiler routes, it answers 500 while the other backend's profiler runs. It also arms
+  both roles at the same moment, so decode's `delay` counts from the start of traffic.
+- **Pin roles with `NEURON_VISIBLE_DEVICES`** (for example, `0-15` and `16-31` for two
+  TP16 roles). vllm-neuron rejects `NEURON_RT_VISIBLE_CORES` with multiprocess workers.
+- **Launch both roles with the same debug env as the deployment compiled with.** The
+  native backend needs none. On the torch-xla route, `XLA_IR_DEBUG`, `XLA_HLO_DEBUG`
+  and `NEURON_FRAMEWORK_DEBUG` are compile-key inputs, not profiler settings, so match
+  them.
+- **Check the target hash per role and per capture**, and pair each NTFF with the
+  `neffs/` of its own server: each holds only its role's NEFF plus `barrier_*.neff`. The
+  trace (module) hash changes between compiles of the same cache key (measured: prefill
+  `05d9c023…` traced as `4bae75c1…`, then `9b112b38…`), so pass the cache key or the NEFF
+  path and let `--validate` convert it through this server's `neffs/`; never reuse a
+  module hash from another run.
+- **Profiling costs the served system.** A prefill window does not change the prefill
+  device round. Proxied TTFT p50 rose from 11.4 s to 16.3 s in one run (default
+  buffers); a rerun at `INSTRUCTION=512` measured 11.36 s, without a same-run baseline.
+  `/stop_profile` blocks the worker for 5-8 s while the NTFF flushes, even mid-traffic.
+  Do not take TTFT or ITL from a profiled run.
+- **KV transfer is a decode-side READ.** It does no NeuronCore work on prefill and shows
+  in neither prefill trace. Prefill shows the KV-cache write inside its graph and gaps of
+  seconds between prefills that wait on KV; the transfer time is in the decode log's
+  `KV Transfer metrics`.
+- **Check correctness separately.** The connector line and the `KV Transfer metrics`
+  counts do not prove correct output. Compare a greedy (temperature 0) answer from the
+  DI pair with a colocated control. The control is cheap: launched on spare devices with
+  the prefill role's block count, it reuses the prefill NEFF (the KV role is not in the
+  compile key) and compiles only a decode NEFF (measured: ready 8 min after launch;
+  control "Paris" and coherent text, DI pair `'< the the the …'`). A DI pair that produces wrong tokens can still give a
+  valid timing profile of a slot-invariant graph, but not of a routing-dependent kernel
+  (for example, selective MoE). Record the result in `capture_context`.
+- **Restart prefill and decode together.** After a prefill restart, the old decode
+  server's NIXL handshake is stale: requests hang or fail with `NIXL_ERR_BACKEND`. A
+  decode-only restart is safe.
+- **Never send a normal multi-token request straight to the prefill server.** It kills
+  its engine (`sample_tokens called without a pending execute_model step`, or a
+  `fail_on_recompile` error). Send requests through the proxy; a direct reference request
+  to prefill must use `max_tokens=1`, and its TTFT is the server number to compare with a
+  prefill device round.
 
-The DI proxy server (which routes requests to the prefill/decode backends) is
-extended to forward `/start_profile` and `/stop_profile` to **all** backends in
-parallel, returning success only when all have responded. Each server writes its
-own profiles locally.
+The bundled driver launches its own server, so for a DI role launch with your own
+launcher (or `safe_serve.py`). Arm a prefill role with
+`profile_run.py --arm-prefill <run_dir> --port <p> --model <path> [--prompts 4] [--warmups 1] [--profile-out <server output_dir>]`
+(warm, start, OSL=1 bench, stop even on failure; with `--profile-out` it prints the
+window it wrote and the `--validate --session` command), and a decode role by hand. Then
+validate per role with
+`profile_run.py --validate <run_dir> --profile-out <output_dir> --target-neff <cache key or NEFF path> --context ctx.json`.
+`ctx.json` must carry the launch fields the driver cannot see (profiler config,
+activities, `neuron_cores`, connector and role, the server's `NEURON_RT_PROFILE_BUF_*`,
+`serving_config_changed_for_profiling`); without them they are recorded as `"unknown"`.
+A prefill role (`role: prefill` or `kv_role: kv_producer`) armed with
+`max_iterations > 0` FAILS validation (`arming_invalid` in `capture_context`): the
+profiler stops at dispatch, mid-execution, so the window holds no whole execution and may
+not ingest. Pass the same `--context ctx.json` to `--arm-prefill` and it refuses such a
+server before arming. Neither changes the server: relaunch the role with
+`delay_iterations=0, max_iterations=0`.
+Each window is its own `<timestamp>/` directory; when there are several, `--validate`
+warns and takes the newest window whose `trace_info.pb` names the target, else the newest
+non-empty one (an aborted start/stop leaves a window with a ~617-byte NTFF and no
+`ntrace.pb`; it is skipped and named in the warning). Pass `--session <N>` (time order, 0 = oldest) or the window
+directory to choose another; `capture.json` and `manifest.json` then cover only that
+window.
 
-```
-Client            Proxy              Prefill        Decode
-  │  start_profile  │                  │              │
-  ├────────────────>├─ start_profile ─>│              │
-  │                 ├─ start_profile ─────────────────>│
-  │  <── 200 (after all backends ack) ─┤              │
-  │      ... requests profiled on both servers ...    │
-  │  stop_profile   │                  │              │
-  ├────────────────>├─ stop_profile ──>│              │
-  │                 ├─ stop_profile ──────────────────>│
-```
+## Multi-rank / multi-node capture
 
-If your deployment's proxy doesn't support pass-through, hit `/start_profile` and
-`/stop_profile` on each DI server manually.
+- **Profile one core; keep all ranks running.** Use `"neuron_cores": [0]` on one node.
+  The profiler does not pause peers, and a graph with collectives cannot run without
+  them. Add rank 0 of each other node only for a cross-node skew report. Each profiled
+  core needs its own profiler buffers.
+- **`max_iterations >= 4` on multi-node.** Even after the delay, the first rounds can
+  absorb cross-node launch skew (measured at 1M context: 130 / 158 ms rounds, then
+  84.5 / 87.0 ms). The analysis rejects skewed rounds, so 2 warm rounds must remain.
+- **In-server only.** A standalone replay (Method 2) cannot rebuild the replica groups of
+  a graph whose collectives span nodes
+  ([traps.md](traps.md#method-2-fails-on-moe--large-tp-models)).
+- **Pair each NTFF with its own node's NEFF.** Copy, per profiled node, the session
+  directory, `neffs/`, `capture.json`, `manifest.json` and the serve log. Ingest each node
+  separately with its own `--display-name` (for example `<run>_decode_n0`), then follow
+  the analysis skill's
+  [analysis_multinode.md](../../neuron-framework-profile-analysis-vllm-neuron/references/analysis_multinode.md).
 
 ---
 
@@ -526,8 +774,5 @@ POST /start_profile
 
 ## Open questions to verify against your installed version
 
-- Whether the debug env vars used by Method 2 (`XLA_IR_DEBUG`, `XLA_HLO_DEBUG`,
-  `NEURON_FRAMEWORK_DEBUG`) are needed for source attribution in serve-captured
-  NEFFs, or whether the compile cache already carries that info.
 - Exact behavior of `sys_trace_max_events_per_nc` tuning for very long
   system-profile sessions.

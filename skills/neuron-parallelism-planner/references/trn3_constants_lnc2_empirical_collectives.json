@@ -1,0 +1,20 @@
+{
+  "_comment": "Trainium3 LNC2 constants with the measured collective calibration of trn3_collectives_lnc2.json: the re-admitted ect-trn-perf-bot nightly plus the planner's own provisional nccom-test records, each with its source. Hardware ceilings match trn3_constants_lnc2.json; a group or size no record covers uses the analytical fallback.",
+  "_sources": {
+    "architecture": "https://awsdocs-neuron.readthedocs-hosted.com/en/latest/about-neuron/arch/neuron-hardware/trainium3.html",
+    "logical_neuroncore": "https://awsdocs-neuron.readthedocs-hosted.com/en/latest/about-neuron/arch/neuron-features/logical-neuroncore-config.html",
+    "ultraserver_fabric": "https://aws.amazon.com/ai/machine-learning/trainium/ultraservers/"
+  },
+  "te_peak_flops": 167.75e12,
+  "hbm_bw_bytes_per_s": 1.225e12,
+  "link_bw_within_node_bytes_per_s": 2.56e12,
+  "link_bw_cross_node_bytes_per_s": null,
+  "cores_per_node": 64,
+  "physical_cores_per_node": 128,
+  "hbm_capacity_bytes_per_core": 38654705664,
+  "topology": "switched",
+  "bisection_bw_bytes_per_s": 2e12,
+  "lnc": 2,
+  "collective_calibration": "trn3_collectives_lnc2.json",
+  "neuroncores_per_chip": 8
+}

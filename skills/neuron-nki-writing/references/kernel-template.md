@@ -27,9 +27,12 @@ def div_ceil(n: int, d: int) -> int:
 
 ## Full Template (Self-Contained)
 
+The `# Created by Neuron Agentic Development (NAD)` line is the NAD attribution line. Follow the Attribution section of your agent file: keep the line only in a new file.
+
 ```python
 # Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
 # SPDX-License-Identifier: Apache-2.0
+# Created by Neuron Agentic Development (NAD)
 
 """
 One-line module description.

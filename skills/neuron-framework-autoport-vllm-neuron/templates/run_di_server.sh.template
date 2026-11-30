@@ -1,0 +1,107 @@
+#!/bin/bash
+# Created by Neuron Agentic Development (NAD)
+# Start one prefill or decode server for {{MODEL_TITLE}} Disaggregated Inference.
+#
+# Usage:
+#   ROLE=prefill|decode [INDEX=0] [NUM_PREFILL=1] [TP=N] [COLOCATED=1] ./run_di_server.sh
+#   D1 reference (no DI): KV_CONNECTOR=none START_CORE=<free core> PORT=<free port> ROLE=decode ./run_di_server.sh
+#   An engine across NNODES nodes (COLOCATED=0), one command on each of its nodes:
+#   ROLE=... NNODES=2 NODE_RANK=0|1 ENGINE_MASTER=<engine's first node IP> ./run_di_server.sh
+#
+# Colocated (single node, the default): engine i in global order (prefill
+# first, then decode) takes cores [i*TP, (i+1)*TP). 1P1D at TP=N uses 2N of the
+# 64 logical cores, so (P+D)*TP must be <= 64.
+# Multi-node (COLOCATED=0): one engine per node, and every engine uses cores
+# [0, TP). With NNODES > 1 an engine spans NNODES nodes and uses cores
+# [0, TP/NNODES) of each: NODE_RANK 0 serves the API, the others run headless.
+# Every node of an engine uses the same flags, ENGINE_ID and side-channel port.
+#
+# Engine i uses HTTP port 8100+INDEX (prefill) or 8200+INDEX (decode) and NIXL
+# side-channel port 5559 + i*100. Start the proxy with run_di_proxy.sh.
+set -euo pipefail
+# No set -x: its trace lines land in the server log that the transfer check reads.
+
+MODEL_ID="${MODEL_ID:-{{HF_MODEL_ID}}}"
+# The proxy sends this name; keep it identical in run_di_proxy.sh.
+SERVED_MODEL_NAME="${SERVED_MODEL_NAME:-{{HF_MODEL_ID}}}"
+ROLE="${ROLE:?set ROLE=prefill or ROLE=decode}"
+INDEX="${INDEX:-0}"
+NUM_PREFILL="${NUM_PREFILL:-1}"
+TP="${TP:-{{DEFAULT_TP}}}"
+COLOCATED="${COLOCATED:-1}"
+NNODES="${NNODES:-1}"
+NODE_RANK="${NODE_RANK:-0}"
+MAX_MODEL_LEN="${MAX_MODEL_LEN:-{{MAX_MODEL_LEN}}}"
+MAX_NUM_SEQS="${MAX_NUM_SEQS:-4}"
+KV_CONNECTOR="${KV_CONNECTOR:-NeuronNixlConnector}"
+# torch.distributed port of an engine across nodes. Check it against the port's own
+# helper ports (status boards, TCPStores) and move it when they collide.
+ENGINE_MASTER_BASE_PORT="${ENGINE_MASTER_BASE_PORT:-29650}"
+# Model-specific serve flags, the same as the colocated run (may be empty).
+EXTRA_SERVE_ARGS=({{EXTRA_SERVE_ARGS}})
+
+# Unique per engine, and the same on every node of an engine that spans nodes.
+if [ "$NNODES" -gt 1 ]; then
+    ENGINE_MASTER="${ENGINE_MASTER:?set ENGINE_MASTER to the IP of node 0 of this engine}"
+    ENGINE_ID="${ENGINE_ID:-${ROLE}-${INDEX}-${ENGINE_MASTER}}"
+else
+    ENGINE_ID="${ENGINE_ID:-${ROLE}-${INDEX}-$(hostname -s)-$$}"
+fi
+
+case "$ROLE" in
+    prefill) GLOBAL_INDEX=$INDEX; PORT=${PORT:-$((8100 + INDEX))}; KV_ROLE=kv_producer ;;
+    decode)  GLOBAL_INDEX=$((NUM_PREFILL + INDEX)); PORT=${PORT:-$((8200 + INDEX))}; KV_ROLE=kv_consumer ;;
+    *) echo "ROLE must be prefill or decode" >&2; exit 1 ;;
+esac
+
+# START_CORE / PORT override the computed window and port (e.g. a KV_CONNECTOR=none D1 reference server).
+if [ -n "${START_CORE:-}" ]; then
+    :
+elif [ "$COLOCATED" = "1" ]; then
+    START_CORE=$((GLOBAL_INDEX * TP))
+else
+    START_CORE=0
+fi
+export NEURON_VISIBLE_DEVICES="${START_CORE}-$((START_CORE + TP / NNODES - 1))"
+ENGINE_ARGS=(--port "$PORT")
+if [ "$NNODES" -gt 1 ]; then
+    [ "$COLOCATED" = "1" ] && { echo "an engine across nodes needs COLOCATED=0" >&2; exit 1; }
+    # The Neuron worker builds its collective root from MASTER_ADDR: this engine's node 0.
+    export MASTER_ADDR="$ENGINE_MASTER"
+    unset NEURON_RT_ROOT_COMM_ID
+    ENGINE_ARGS=(--nnodes "$NNODES" --node-rank "$NODE_RANK" --master-addr "$ENGINE_MASTER"
+                 --master-port $((ENGINE_MASTER_BASE_PORT + GLOBAL_INDEX)))
+    if [ "$NODE_RANK" = "0" ]; then ENGINE_ARGS+=(--port "$PORT"); else ENGINE_ARGS+=(--headless); fi
+fi
+export VLLM_NIXL_SIDE_CHANNEL_HOST=0.0.0.0
+export VLLM_NIXL_SIDE_CHANNEL_PORT=$((5559 + GLOBAL_INDEX * 100))
+export VLLM_ENGINE_READY_TIMEOUT_S="${VLLM_ENGINE_READY_TIMEOUT_S:-3600}"
+export VLLM_EXECUTE_MODEL_TIMEOUT_SECONDS="${VLLM_EXECUTE_MODEL_TIMEOUT_SECONDS:-1200}"
+# On one node, keep EFA from taking the shared-memory path between engines.
+[ "$COLOCATED" = "1" ] && export FI_EFA_ENABLE_SHM_TRANSFER=0
+# Each role compiles only the phase it runs: the worker decides that from kv_role (reference §2).
+# The route the DI CI entries declare; the image env may say something else.
+export VLLM_NEURON_BACKEND="${VLLM_NEURON_BACKEND:-neuron_native}"
+# Separate, private, node-local compile caches per engine (another user's cache dir on a shared
+# node fails on its lock files; a shared filesystem is refused by the native compiler).
+# In containers everyone is root, so also set VLLM_CACHE_ROOT (or CACHE_TAG) per agent/run.
+export VLLM_CACHE_ROOT="${VLLM_CACHE_ROOT:-/tmp/${USER:-$(id -un)}/vllm_cache_${CACHE_TAG:-$(basename "$MODEL_ID")}_${ROLE}_${INDEX}}"
+
+CMD=(vllm serve "$MODEL_ID"
+    --dtype bfloat16
+    --tensor-parallel-size "$TP"
+    --max-model-len "$MAX_MODEL_LEN"
+    --max-num-batched-tokens "$MAX_MODEL_LEN"
+    --max-num-seqs "$MAX_NUM_SEQS"
+    --no-enable-prefix-caching
+    "${ENGINE_ARGS[@]}"
+    --served-model-name "$SERVED_MODEL_NAME"
+    "${EXTRA_SERVE_ARGS[@]}"
+    --additional-config "{\"neuron_config\": {\"num_batched_tokens_buckets\": [$MAX_MODEL_LEN], \"num_seqs_buckets\": [$MAX_NUM_SEQS]}}")
+# KV_CONNECTOR=none starts the same server without DI: the D1 non-DI comparison.
+if [ "$KV_CONNECTOR" != none ]; then
+    CMD+=(--kv-transfer-config "{\"kv_connector\": \"$KV_CONNECTOR\", \"kv_role\": \"$KV_ROLE\", \"kv_buffer_device\": \"cuda\", \"engine_id\": \"$ENGINE_ID\", \"kv_connector_extra_config\": {\"backends\": [\"LIBFABRIC\"], \"kv_lease_duration\": ${KV_LEASE_S:-180}}}")
+fi
+# The final command, once.
+echo "run_di_server: ${CMD[*]}"
+"${CMD[@]}"

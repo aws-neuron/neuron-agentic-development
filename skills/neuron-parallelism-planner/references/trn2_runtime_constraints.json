@@ -1,0 +1,18 @@
+{
+  "_comment": "Trn2 RUNTIME collective-routing constraints, kept apart from trn2_constants.json (pure hardware ceilings): the constant rank strides at which a rank group spanning more than one chip cannot be built by the Neuron runtime, per LNC degree. The ranks per chip come from the hardware JSON (neuroncores_per_chip / lnc); a group confined to one chip always passes. How the planner applies the table (refuse only what vLLM Neuron's parallel state raises on, warn otherwise) is in references/design.md.",
+  "_provenance": "vllm-neuron vllm_neuron/parallel/neuron_parallel_state.py _REFUSED_STRIDES_BY_LNC (a 98-shape sweep on trn2.48xlarge at both LNC degrees), confirmed by the planner's own nccom-test probe of the refused shapes on trn2 LNC2.",
+  "_scope": "Measured for Trn2 only; not a verdict for Inf2, Trn1 or Trn3. Applied only when the hardware JSON or run-spec names this file.",
+  "refused_rank_group_strides_by_lnc": {
+    "1": [
+      2,
+      4,
+      16,
+      64
+    ],
+    "2": [
+      2,
+      8,
+      32
+    ]
+  }
+}

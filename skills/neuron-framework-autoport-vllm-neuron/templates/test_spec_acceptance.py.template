@@ -1,0 +1,238 @@
+# SPDX-License-Identifier: Apache-2.0
+# Created by Neuron Agentic Development (NAD)
+"""Speculative-decoding ({{SPEC_METHOD}}) acceptance and token identity for {{MODEL_TITLE}}.
+
+Two checks the target-logit test cannot make:
+
+1. Token identity. With greedy sampling, spec decode must emit the target's own
+   greedy tokens. The test feeds the same prompt token ids to a spec server and
+   then to a non-spec server of the same port and compares the completions
+   token by token. The verify pass runs a 1 + k token graph, so a bf16 near-tie
+   can flip one token and everything after it. The non-spec server therefore
+   runs with debug logits: at each first difference the test reads its logits
+   and accepts the flip only if the spec token's logit is within NEAR_TIE_ULPS
+   bf16 steps of the top one. Any other mismatch fails.
+2. Acceptance length, 1 + accepted / drafts, from the spec server's /metrics.
+   A wrong aux-hidden-state tap or hidden padding keeps the logits correct and
+   drops this to about 1.0, so it is the only gate on the draft path. It is not
+   asserted for a synthetic head (DRAFT_ID None), whose proposals are noise.
+
+How to run:
+    pytest {{TEST_PATH}} -v -s
+"""
+
+import json
+import math
+import urllib.request
+
+import pytest
+from transformers import AutoTokenizer
+
+from test.utils.simple_server import get_log_dir, start_server
+from test.utils.spec_metrics import (
+    format_spec_decode_metrics,
+    scrape_spec_decode_metrics,
+)
+from test.vllm_neuron.utils.server_utils import create_online_generate_fn
+
+# Checkpoint hook: the port's own resolver if it has one.
+from test.vllm_neuron.utils.logit_test_utils import get_model_checkpoint
+
+MODEL_ID = "{{HF_MODEL_ID}}"
+SPEC_METHOD = "{{SPEC_METHOD}}"
+DRAFT_ID = {{DRAFT_ID}}  # None: synthetic EAGLE3 head; ignored for "mtp"
+TP_SIZE = {{DEFAULT_TP}}
+NUM_SPEC_TOKENS = 3
+MAX_MODEL_LEN = {{SEQ_LEN}}
+MAX_NUM_SEQS = 1
+# The port's model-specific serve flags (may be empty). A plain string, so JSON
+# braces in it pass through the f-string below unchanged.
+EXTRA_SERVE_ARGS = r"""{{EXTRA_SERVE_ARGS}}"""
+MAX_TOKENS = 128
+SERVER_START_TIMEOUT = {{SERVER_START_TIMEOUT}}
+
+# Floor on the mean acceptance length. 1.5 for a trusted head, 1.2 for a
+# community or sibling head, 2.0 for vendor MTP; set from a calibration run.
+MIN_ACCEPTANCE_LENGTH = {{MIN_ACCEPTANCE_LENGTH}}
+# A flip is a near-tie when the control's top logit leads the spec token's logit
+# by at most this many bf16 steps at the top logit's magnitude (a step is 0.125
+# for logits in [16, 32), 0.25 in [32, 64)). Rank is not checked: under an exact
+# bf16 tie it is arbitrary. 2 for a dense target; 8 for MoE, where a router
+# near-tie flips an expert and moves the whole hidden state. Correctness is
+# gated by the target-logit test, not by this check.
+NEAR_TIE_ULPS = {{NEAR_TIE_ULPS}}
+
+# Fixed prompts: chat-style and plain, short and code-like, so acceptance is
+# not measured on one easy prompt only.
+PROMPTS = [
+    "The capital of France is",
+    "Write a Python function that returns the n-th Fibonacci number.",
+    "Explain in three sentences why the sky is blue.",
+    "List the first ten prime numbers, separated by commas:",
+    "Translate to German: The weather is nice today and we will go for a walk.",
+    "1 2 3 4 5 6 7 8 9 10 11 12",
+]
+
+pytestmark = [pytest.mark.full_model_test, pytest.mark.{{PYTEST_MARKER}}]
+
+# Spec decode always runs on model runner V1; pin the non-spec control there too,
+# or the identity check compares two runners.
+RUNNER_ENV = {"VLLM_USE_V2_MODEL_RUNNER": "0"}
+
+
+def _model_checkpoint() -> str:
+    return get_model_checkpoint(MODEL_ID)
+
+
+def _draft_checkpoint() -> str:
+    return get_model_checkpoint(DRAFT_ID)
+
+
+def _serve(model_path: str, spec: dict | None, log_name: str):
+    if spec:
+        extra = f"--speculative-config '{json.dumps(spec)}'"
+    else:
+        # The control exposes raw logits for the near-tie triage.
+        extra = "--max-logprobs -1 --logprobs-mode raw_logits"
+    return start_server(
+        f"""
+        vllm serve {model_path}
+            --dtype bfloat16
+            --max-model-len {MAX_MODEL_LEN}
+            --max-num-batched-tokens {MAX_MODEL_LEN}
+            --tensor-parallel-size {TP_SIZE}
+            --max-num-seqs {MAX_NUM_SEQS}
+            --no-enable-prefix-caching
+            {EXTRA_SERVE_ARGS}
+            {extra}
+            --additional-config '{{
+                "neuron_config": {{
+                    {{NEURON_CONFIG_FIELDS}}
+                    "on_device_sampling_config": {{"all_greedy": true}},
+                    "num_batched_tokens_buckets": [{MAX_MODEL_LEN}],
+                    "num_seqs_buckets": [{MAX_NUM_SEQS}]
+                }}
+            }}'
+        """,
+        timeout=SERVER_START_TIMEOUT,
+        log_file=f"{get_log_dir()}/{log_name}.txt",
+        extra_env=RUNNER_ENV,
+        debug_logits=spec is None,
+    )
+
+
+def _complete(base_url: str, model_path: str, prompt_ids: list[int]) -> list[int]:
+    body = json.dumps(
+        {
+            "model": model_path,
+            "prompt": prompt_ids,
+            "max_tokens": MAX_TOKENS,
+            "temperature": 0.0,
+            # Token ids without logprobs: the spec server runs without them.
+            "return_token_ids": True,
+        }
+    ).encode()
+    req = urllib.request.Request(
+        f"{base_url.rstrip('/')}/v1/completions",
+        data=body,
+        headers={"Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(req, timeout=600) as resp:
+        out = json.loads(resp.read())
+    return list(out["choices"][0]["token_ids"])
+
+
+@pytest.fixture(scope="module")
+def draft_path(tmp_path_factory):
+    if SPEC_METHOD == "mtp":
+        return None
+    if DRAFT_ID is not None:
+        # SpecForge heads need a renamed architecture and the target embedding.
+        from test.utils.eagle3_head_adapter import loadable_head
+
+        out = str(tmp_path_factory.mktemp("eagle3_head"))
+        return loadable_head(_draft_checkpoint(), _model_checkpoint(), out)
+    from test.utils.synthetic_eagle3_head import build
+
+    out = str(tmp_path_factory.mktemp("synthetic_eagle3_head"))
+    build(_model_checkpoint(), out, tp=TP_SIZE, draft_vocab=32000, seed=0)
+    return out
+
+
+def _bf16_step(x: float) -> float:
+    """Return the bf16 spacing at |x| (8 significant bits)."""
+    return 2.0 ** (math.floor(math.log2(max(abs(x), 1e-30))) - 7)
+
+
+def _first_diff(got: list[int], want: list[int]) -> int | None:
+    for i, (a, b) in enumerate(zip(got, want)):
+        if a != b:
+            return i
+    return None if len(got) == len(want) else min(len(got), len(want))
+
+
+@pytest.mark.online_serving
+@pytest.mark.timeout(14400)
+def test_spec_acceptance_and_token_identity(draft_path):
+    model_path = _model_checkpoint()
+    tok = AutoTokenizer.from_pretrained(model_path)
+    prompt_ids = [tok(p).input_ids for p in PROMPTS]
+    spec = {"method": SPEC_METHOD, "num_speculative_tokens": NUM_SPEC_TOKENS}
+    if draft_path is not None:
+        spec["model"] = draft_path
+
+    server = _serve(model_path, spec, "vllm_server_spec")
+    try:
+        spec_tokens = [_complete(server.base_url, model_path, p) for p in prompt_ids]
+        metrics = scrape_spec_decode_metrics(server.base_url)
+    finally:
+        server.stop()
+    print(format_spec_decode_metrics(metrics))
+
+    server = _serve(model_path, None, "vllm_server_nonspec")
+    try:
+        port = int(server.base_url.split(":")[-1])
+        generate_fn = create_online_generate_fn(
+            server.base_url, model_path, tok, MAX_TOKENS, port
+        )
+        ref = [generate_fn([p]) for p in prompt_ids]
+    finally:
+        server.stop()
+
+    failures, near_ties = [], []
+    for prompt, got, (logits, ref_ids) in zip(PROMPTS, spec_tokens, ref):
+        want = [int(t) for t in ref_ids[0]][: len(got)]
+        pos = _first_diff(got, want)
+        if pos is None:
+            continue
+        where = f"{prompt[:40]!r} token {pos}"
+        if pos >= min(len(got), len(want)):
+            failures.append(f"{where}: lengths differ ({len(got)} vs {len(want)})")
+            continue
+        row = logits[pos, 0].float()
+        top = float(row.max())
+        gap = top - float(row[got[pos]])
+        steps = gap / _bf16_step(top)
+        detail = (
+            f"{where}: spec {tok.decode(got[pos:pos + 6])!r} vs non-spec "
+            f"{tok.decode(want[pos:pos + 6])!r}, non-spec logit gap {gap:.4f} "
+            f"({steps:.1f} bf16 steps at {top:.1f})"
+        )
+        if steps <= NEAR_TIE_ULPS:
+            near_ties.append(detail)
+        else:
+            failures.append(detail)
+    print(
+        f"TOKEN IDENTITY: {len(PROMPTS) - len(failures) - len(near_ties)} identical, "
+        f"{len(near_ties)} near-tie flips, {len(failures)} mismatches"
+    )
+    for line in near_ties:
+        print("  near-tie:", line)
+    assert not failures, "spec != non-spec greedy:\n" + "\n".join(failures)
+
+    assert metrics["drafts"] > 0, "the spec server recorded no drafts"
+    if DRAFT_ID is not None or SPEC_METHOD == "mtp":
+        assert metrics["acceptance_length"] >= MIN_ACCEPTANCE_LENGTH, (
+            f"acceptance length {metrics['acceptance_length']:.3f} < "
+            f"{MIN_ACCEPTANCE_LENGTH}"
+        )

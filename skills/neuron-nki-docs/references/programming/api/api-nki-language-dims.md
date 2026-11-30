@@ -86,51 +86,16 @@ resulting view is indirect (see `NkiTensor.is_indirect`).
 
 ---
 
-### nki.language.dynamic_range {#nki-language-dynamic_range}
-
-`nki.language.dynamic_range(start, stop, step)`
-
-**Signature:**
-```python
-language.dynamic_range(start, stop=None, step=1)
-```
-
-Create a sequence for **dynamic** loop iteration.
-
-Create a sequence of numbers for use as **dynamic** loop iterators in NKI.
-The loop runs on device with dynamic bounds.
-
-- **start** — start value (or stop if `stop` is None), can be VirtualRegister.
-- **stop** — stop value (exclusive), can be VirtualRegister.
-- **step** — step size, must be a compile-time positive integer (not VirtualRegister).
-**Returns:** an iterator yielding integer values from start to stop.
-
-Examples:
-
-```python
-import nki.language as nl
-
-# nki.language.dynamic_range -- dynamic iteration with runtime bounds
-for _ in nl.dynamic_range(1):
-    tile = nl.load(input_tensor[0:128, 0:512])
-    result = nl.multiply(tile, tile)
-    nl.store(out_tensor[0:128, 0:512], result)
-```
-
----
-
 ### nki.language.fori_loop {#nki-language-fori_loop}
 
-`nki.language.fori_loop(lower, upper, body_fun, step)`
-
-**Engine:** DMA Engine
+`nki.language.fori_loop(lower, upper, body_fun, step, unroll)`
 
 **Signature:**
 ```python
-language.fori_loop(lower, upper, body_fun, step=1)
+language.fori_loop(lower, upper, body_fun, step=1, unroll=None)
 ```
 
-Structured for loop with dynamic bounds.
+Structured counted loop over `range(lower, upper, step)`.
 
 Executes `body_fun(i)` for each iteration value from `lower` to
 `upper` (exclusive) with the given `step`. The body is a callable that
@@ -143,6 +108,14 @@ for i in range(lower, upper, step):
     body_fun(i)
 
 ```
+
+By default (`unroll=None`) the compiler decides whether to unroll the
+loop at all, and how much. `unroll=False` always keeps the loop rolled: it
+compiles to a real on-device loop that branches on a counter, so a single
+body is emitted and the bounds may be runtime values. `unroll=True` always
+fully unrolls the loop at compile time, which replicates the body once per
+iteration and emits no loop; compilation fails if a bound is known only at
+run time.
 
 The body receives the current iteration value `i` as a VirtualRegister or NkiScalar,
 passed by value. Read it inside the body (for example, as a `scalar_offset`
@@ -157,11 +130,17 @@ through SBUF/HBM.
                 either `lower` or `upper` is a  `VirtualRegister`,
                 then it will be a `VirtualRegister`
 - **step** — step size, must be a compile-time positive integer.
+- **unroll** — `None` (default) lets the compiler decide; `False` keeps
+               the loop rolled; `True` fully unrolls the loop and requires
+               `lower` and `upper` known at compile time.
 **Returns:** None. Side effects in `body_fun` persist after the loop.
 
 A bound must be 32-bit: the loop compiles into a compare-and-branch that has
 no 64-bit form, so an `nl.int64` scalar cannot bound it. A 64-bit scalar can
 still be computed inside the body and used as an offset there.
+
+A `NkiScalar` bound must be available on all engines: every
+sequencer runs the loop, so a value bound to one sequencer is rejected.
 
 Examples:
 
@@ -191,6 +170,65 @@ def body(i):
     )
 
 nl.fori_loop(0, ub_reg, body)
+```
+
+---
+
+### nki.language.if_else {#nki-language-if_else}
+
+`nki.language.if_else(cond, then_fn, else_fn)`
+
+**Signature:**
+```python
+language.if_else(cond, then_fn, else_fn=None)
+```
+
+Run one callback according to a scalar condition.
+
+Runs `then_fn()` when `cond` is nonzero, otherwise `else_fn()` if
+provided. Scalar comparisons such as `a < b` can be passed directly.
+Any nonzero value, including a negative value, selects then_fn.
+The callbacks take no arguments and do not return anything.
+
+A Python `bool` or `int` condition is resolved at compile time.
+Only the selected callback is called, and no conditional control flow is
+emitted.
+
+- **cond** — A Python `bool` or `int`, or a 32-bit
+             `NkiScalar`. Arithmetic expressions and scalar
+             comparison results are accepted. It must be available on all
+             engines: every sequencer runs the branch, so a value bound to
+             one sequencer is rejected.
+- **then_fn** — Function `() -> None` executed when `cond` is nonzero.
+- **else_fn** — Optional function `() -> None` executed when `cond` is zero.
+**Returns:** None.
+
+Examples:
+
+```python
+import nki
+import nki.isa as nisa
+import nki.language as nl
+
+@nki.jit
+def if_else_kernel(flag, data):
+    flag_sb = nl.ndarray((1, 1), dtype=nl.int32, buffer=nl.sbuf)
+    nisa.dma_copy(dst=flag_sb, src=flag)
+    condition = nisa.scalar_load(flag_sb) > 0
+    result = nl.ndarray(data.shape, dtype=data.dtype, buffer=nl.sbuf)
+    nisa.dma_copy(dst=result, src=data)
+
+    def then_branch():
+        nisa.tensor_scalar(result, result, op0=nl.add, operand0=10.0)
+
+    def else_branch():
+        nisa.tensor_scalar(result, result, op0=nl.add, operand0=-1.0)
+
+    nl.if_else(condition, then_branch, else_branch)
+
+    out = nl.ndarray(data.shape, dtype=data.dtype, buffer=nl.shared_hbm)
+    nisa.dma_copy(dst=out, src=result)
+    return out
 ```
 
 ---
@@ -338,15 +376,15 @@ Hardware tile size constants (pmax, psum_bank_fmax, gemm_stationary_fmax, etc.).
 
 | Name | Description |
 | --- | --- |
-| `pmax` | Maximum partition dimension of a tile. |
-| `psum_fmax` | Maximum free dimension per PSUM bank per partition, in FP32 elements. |
-| `psum_bank_fmax` | Maximum free dimension per PSUM bank per partition, in FP32 elements. |
-| `psum_bank_fmax_bytes` | Maximum free dimension per PSUM bank per partition, in bytes. |
-| `gemm_stationary_fmax` | Maximum free dimension of the stationary operand of General Matrix Multiplication on Tensor Engine |
-| `gemm_moving_fmax` | Maximum free dimension of the moving operand of General Matrix Multiplication on Tensor Engine |
-| `bn_stats_fmax` | Maximum free dimension of BN_STATS |
-| `psum_min_align` | Minimum byte alignment requirement for PSUM free dimension address |
-| `sbuf_min_align` | Minimum byte alignment requirement for SBUF free dimension address |
+| `pmax: int` | Maximum partition dimension of a tile. |
+| `psum_fmax: int` | Maximum free dimension per PSUM bank per partition, in FP32 elements. |
+| `psum_bank_fmax: int` | Maximum free dimension per PSUM bank per partition, in FP32 elements. |
+| `psum_bank_fmax_bytes: int` | Maximum free dimension per PSUM bank per partition, in bytes. |
+| `gemm_stationary_fmax: int` | Maximum free dimension of the stationary operand of General Matrix Multiplication on Tensor Engine |
+| `gemm_moving_fmax: int` | Maximum free dimension of the moving operand of General Matrix Multiplication on Tensor Engine |
+| `bn_stats_fmax: int` | Maximum free dimension of BN_STATS |
+| `psum_min_align: int` | Minimum byte alignment requirement for PSUM free dimension address |
+| `sbuf_min_align: int` | Minimum byte alignment requirement for SBUF free dimension address |
 | `psum_num_banks` | Number of usable PSUM banks per partition |
 | `sbuf_size_bytes` | Total SBUF capacity in bytes (all partitions combined). |
 | `sbuf_fmax` | Maximum free dimension of a tile on SBUF buffer, in FP32 elements. |
@@ -358,8 +396,6 @@ Hardware tile size constants (pmax, psum_bank_fmax, gemm_stationary_fmax, etc.).
 ### nki.language.while_loop {#nki-language-while_loop}
 
 `nki.language.while_loop(init, body_fun)`
-
-**Engine:** DMA Engine
 
 **Signature:**
 ```python
@@ -381,16 +417,23 @@ while r != 0:
 
 ```
 
-The body receives the current condition value `r` as a VirtualRegister,
-passed by value. Read it inside the body (for example, materialize it with
-`register_store` and use it as a `scalar_offset`). The loop's next
-condition is the register the body **returns**; carry any other loop state
-through SBUF/HBM.
+`init` may be a compile-time `int` or an `nl.int32` `NkiScalar`, including
+a value from `nki.isa.scalar_load` or a scalar comparison. The body
+receives the current condition, `r`, as a `NkiScalar`, and **returns**
+the next condition, as in `return r - 1` or `return r > 1`. The loop
+updates its own condition value; `init` retains its original value.
+Carry any other loop state through SBUF/HBM.
 
-- **init** — Initial condition register (VirtualRegister).
-- **body_fun** — function `(r: VirtualRegister) -> VirtualRegister` called
-                each iteration with the current condition value; returns the
-                next condition register.
+Both the initial and returned conditions must be signed 32-bit values and
+available on all engines. `nl.uint32`, 64-bit scalars and Python `bool`
+values are rejected. To use an unsigned value, compare it with zero
+(`value != 0`) to produce an `nl.int32` condition.
+A 64-bit scalar can still be computed inside the body and used as an offset there.
+
+- **init** — Initial condition, an `int` or a `NkiScalar`.
+- **body_fun** — function `(r) -> r` called each iteration with the current
+                condition value; returns the next condition, a `NkiScalar`
+                or an `int`.
 **Returns:** None. Side effects in `body_fun` persist after the loop.
 
 Examples:
@@ -399,26 +442,20 @@ Examples:
 import nki.isa as nisa
 import nki.language as nl
 
-# nki.language.while_loop -- flag-driven loop with a register condition
+# nki.language.while_loop -- count down a trip count read at run time
 val = nl.ndarray((1, 1), dtype=nl.float32, buffer=nl.sbuf)
 nisa.dma_copy(dst=val, src=data)
 acc = nl.zeros((1, 1), dtype=nl.float32, buffer=nl.sbuf)
 
 count_sb = nl.ndarray((1, 1), dtype=nl.int32, buffer=nl.sbuf)
 nisa.dma_copy(dst=count_sb, src=count_input)
-one_sb = nl.ndarray((1, 1), dtype=nl.int32, buffer=nl.sbuf)
-nisa.memset(dst=one_sb, value=1)
-
-reg = nisa.register_alloc()
-nisa.register_load(reg, count_sb)
+count = nisa.scalar_load(count_sb)
 
 def body(r):
     nisa.tensor_tensor(dst=acc, data1=acc, data2=val, op=nl.add)
-    nisa.tensor_tensor(dst=count_sb, data1=count_sb, data2=one_sb, op=nl.subtract)
-    nisa.register_load(r, count_sb)
-    return r
+    return r - 1
 
-nl.while_loop(reg, body)
+nl.while_loop(count, body)
 ```
 
 ---

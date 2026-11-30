@@ -802,4 +802,4 @@ Once the kernel is ready you use it to replace the section of the model it is in
 
 * [NeuronDevice Architecture Guide for NKI](../../architecture/trainium_inferentia2_arch.md)
 
-* [NKI Performance Guide](../../optimization/nki_perf_guide.md)
+* [NKI Performance Guide](../../deep-dives/nki_perf_guide.md)

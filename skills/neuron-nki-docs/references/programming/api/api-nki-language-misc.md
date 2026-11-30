@@ -31,7 +31,7 @@ Whether all elements along the specified axis (or axes) evaluate to True.
 - **axis** — int or tuple/list of ints. The axis (or axes) along which to operate;
     must be free dimensions, not partition dimension (0); can only be the
     last contiguous dim(s) of the tile: [1], [1,2], [1,2,3], [1,2,3,4].
-- **dtype** — (optional) data type to cast the output type to (see [Supported Data Types](nki.api.shared.md#nki-dtype) for more information); if not specified, it will default to be the same as the data type of the input tile.
+- **dtype** — (optional) data type to cast the output type to (see [Supported Data Types](nki.api.shared.md#supported-data-types) for more information); if not specified, it will default to be the same as the data type of the input tile.
 **Returns:** a tile with the logical AND reduction along the provided axis.
 
 ---
@@ -60,7 +60,7 @@ If `x.shape` is already the same as `shape`, returns `x` unchanged
 - **x** — the source tile in SBUF or PSUM.
 - **shape** — the target shape. Must have the same rank as `x`.
     Each dimension must either match or be broadcast from size 1.
-- **dtype** — (optional) data type to cast the output type to (see [Supported Data Types](nki.api.shared.md#nki-dtype) for more information); if not specified, it will default to be the same as the data type of the input tile.
+- **dtype** — (optional) data type to cast the output type to (see [Supported Data Types](nki.api.shared.md#supported-data-types) for more information); if not specified, it will default to be the same as the data type of the input tile.
 **Returns:** a tile with the target shape containing broadcast values from `x`.
 
 ---
@@ -84,7 +84,7 @@ Randomly zeroes some of the elements of the input tile given a probability rate.
 - **x** — a tile.
 - **rate** — the probability of zeroing each element. Can be a scalar constant
     or a tile of shape `(x.shape[0], 1)` for per-partition drop probabilities.
-- **dtype** — (optional) data type to cast the output type to (see [Supported Data Types](nki.api.shared.md#nki-dtype) for more information); if not specified, it will default to be the same as the data type of the input tile.
+- **dtype** — (optional) data type to cast the output type to (see [Supported Data Types](nki.api.shared.md#supported-data-types) for more information); if not specified, it will default to be the same as the data type of the input tile.
 **Returns:** a tile with randomly zeroed elements of `x`.
 
 ---
@@ -182,7 +182,7 @@ Maximum of elements along the specified axis (or axes) of the input.
 - **axis** — int or tuple/list of ints. The axis (or axes) along which to operate;
     must be free dimensions, not partition dimension (0); can only be the
     last contiguous dim(s) of the tile: [1], [1,2], [1,2,3], [1,2,3,4].
-- **dtype** — (optional) data type to cast the output type to (see [Supported Data Types](nki.api.shared.md#nki-dtype) for more information); if not specified, it will default to be the same as the data type of the input tile.
+- **dtype** — (optional) data type to cast the output type to (see [Supported Data Types](nki.api.shared.md#supported-data-types) for more information); if not specified, it will default to be the same as the data type of the input tile.
 - **keepdims** — if True, the reduced axes are kept as size-one dimensions.
 **Returns:** a tile with the maximum along the provided axis.
 
@@ -211,7 +211,7 @@ Arithmetic mean along the specified axis (or axes) of the input.
     contiguous dim(s) of the tile: [1], [1,2], [1,2,3], [1,2,3,4]. The partition
     dimension (0) is also supported on its own, reducing across partitions; it
     cannot be mixed with free dimensions in one call.
-- **dtype** — (optional) data type to cast the output type to (see [Supported Data Types](nki.api.shared.md#nki-dtype) for more information); if not specified, it will default to be the same as the data type of the input tile.
+- **dtype** — (optional) data type to cast the output type to (see [Supported Data Types](nki.api.shared.md#supported-data-types) for more information); if not specified, it will default to be the same as the data type of the input tile.
 - **keepdims** — if True, the reduced axes are kept as size-one dimensions. It
     has no effect for `axis=0`: dimension 0 is structurally the partition
     dimension of a tile, so it is always retained as size one rather than dropped.
@@ -242,7 +242,7 @@ Minimum of elements along the specified axis (or axes) of the input.
 - **axis** — int or tuple/list of ints. The axis (or axes) along which to operate;
     must be free dimensions, not partition dimension (0); can only be the
     last contiguous dim(s) of the tile: [1], [1,2], [1,2,3], [1,2,3,4].
-- **dtype** — (optional) data type to cast the output type to (see [Supported Data Types](nki.api.shared.md#nki-dtype) for more information); if not specified, it will default to be the same as the data type of the input tile.
+- **dtype** — (optional) data type to cast the output type to (see [Supported Data Types](nki.api.shared.md#supported-data-types) for more information); if not specified, it will default to be the same as the data type of the input tile.
 - **keepdims** — if True, the reduced axes are kept as size-one dimensions.
 **Returns:** a tile with the minimum along the provided axis.
 
@@ -270,7 +270,7 @@ Product of elements along the specified axis (or axes) of the input.
 - **axis** — int or tuple/list of ints. The axis (or axes) along which to operate;
     must be free dimensions, not partition dimension (0); can only be the
     last contiguous dim(s) of the tile: [1], [1,2], [1,2,3], [1,2,3,4].
-- **dtype** — (optional) data type to cast the output type to (see [Supported Data Types](nki.api.shared.md#nki-dtype) for more information); if not specified, it will default to be the same as the data type of the input tile.
+- **dtype** — (optional) data type to cast the output type to (see [Supported Data Types](nki.api.shared.md#supported-data-types) for more information); if not specified, it will default to be the same as the data type of the input tile.
 - **keepdims** — if True, the reduced axes are kept as size-one dimensions.
 **Returns:** a tile with the product along the provided axis.
 
@@ -295,8 +295,6 @@ Failing to close a region will result in a compilation error.
 ### nki.language.profiler_region_open {#nki-language-profiler_region_open}
 
 `nki.language.profiler_region_open(label, color)`
-
-**Engine:** DMA Engine
 
 **Signature:**
 ```python
@@ -370,7 +368,7 @@ Apply Root Mean Square Layer Normalization.
 - **axis** — axis along which to compute the root mean square (rms) value.
 - **n** — total number of values to calculate rms.
 - **epsilon** — epsilon value used by rms calculation to avoid divide-by-zero.
-- **dtype** — (optional) data type to cast the output type to (see [Supported Data Types](nki.api.shared.md#nki-dtype) for more information); if not specified, it will default to be the same as the data type of the input tile.
+- **dtype** — (optional) data type to cast the output type to (see [Supported Data Types](nki.api.shared.md#supported-data-types) for more information); if not specified, it will default to be the same as the data type of the input tile.
 - **compute_dtype** — (optional) dtype for the internal computation.
 **Returns:** `x / RMS(x) * w`
 
@@ -407,7 +405,7 @@ Softmax activation function on the input, element-wise.
 
 - **x** — a tile.
 - **axis** — int or tuple/list of ints. The axis (or axes) along which to operate; must be free dimensions, not partition dimension (0); can only be the last contiguous dim(s) of the tile: `[1], [1,2], [1,2,3], [1,2,3,4]`
-- **dtype** — (optional) data type to cast the output type to (see [Supported Data Types](nki.api.shared.md#nki-dtype) for more information); if not specified, it will default to be the same as the data type of the input tile.
+- **dtype** — (optional) data type to cast the output type to (see [Supported Data Types](nki.api.shared.md#supported-data-types) for more information); if not specified, it will default to be the same as the data type of the input tile.
 **Returns:** a tile that has softmax of `x`.
 
 Examples:
@@ -444,7 +442,7 @@ Sum of elements along the specified axis (or axes) of the input.
 - **axis** — int or tuple/list of ints. The axis (or axes) along which to operate;
     must be free dimensions, not partition dimension (0); can only be the
     last contiguous dim(s) of the tile: [1], [1,2], [1,2,3], [1,2,3,4].
-- **dtype** — (optional) data type to cast the output type to (see [Supported Data Types](nki.api.shared.md#nki-dtype) for more information); if not specified, it will default to be the same as the data type of the input tile.
+- **dtype** — (optional) data type to cast the output type to (see [Supported Data Types](nki.api.shared.md#supported-data-types) for more information); if not specified, it will default to be the same as the data type of the input tile.
 - **keepdims** — if True, the reduced axes are kept as size-one dimensions.
 **Returns:** a tile with the sum along the provided axis.
 
@@ -467,7 +465,7 @@ Transposes a 2D tile between its partition and free dimension.
 >
 
 - **x** — 2D input tile.
-- **dtype** — (optional) data type to cast the output type to (see [Supported Data Types](nki.api.shared.md#nki-dtype) for more information); if not specified, it will default to be the same as the data type of the input tile.
+- **dtype** — (optional) data type to cast the output type to (see [Supported Data Types](nki.api.shared.md#supported-data-types) for more information); if not specified, it will default to be the same as the data type of the input tile.
 **Returns:** a tile that has the values of the input tile with its partition and free
     dimensions swapped.
 
@@ -509,7 +507,7 @@ Variance along the specified axis (or axes) of the input.
 - **axis** — int or tuple/list of ints. The axis (or axes) along which to operate;
     must be free dimensions, not partition dimension (0); can only be the
     last contiguous dim(s) of the tile: [1], [1,2], [1,2,3], [1,2,3,4].
-- **dtype** — (optional) data type to cast the output type to (see [Supported Data Types](nki.api.shared.md#nki-dtype) for more information); if not specified, it will default to be the same as the data type of the input tile.
+- **dtype** — (optional) data type to cast the output type to (see [Supported Data Types](nki.api.shared.md#supported-data-types) for more information); if not specified, it will default to be the same as the data type of the input tile.
 - **keepdims** — currently ignored; result always has keepdims=True shape.
 **Returns:** a tile with the variance of the elements along the provided axis.
 
@@ -536,7 +534,7 @@ Return elements chosen from x or y depending on condition.
 - **condition** — condition tile with float values (1.0 for True, 0.0 for False).
 - **x** — tensor from which to take elements where condition is True.
 - **y** — tensor from which to take elements where condition is False.
-- **dtype** — (optional) data type to cast the output type to (see [Supported Data Types](nki.api.shared.md#nki-dtype) for more information); if not specified, it will default to be the same as the data type of the input tile.
+- **dtype** — (optional) data type to cast the output type to (see [Supported Data Types](nki.api.shared.md#supported-data-types) for more information); if not specified, it will default to be the same as the data type of the input tile.
 **Returns:** tensor with elements from x or y based on condition.
 
 Examples:

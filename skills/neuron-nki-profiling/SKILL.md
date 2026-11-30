@@ -17,22 +17,22 @@ This skill provides a complete workflow for profiling NKI kernel execution on Tr
 Minimal workflow to profile a kernel:
 
 ```bash
-# 1. Set environment variables in Python before kernel execution
-os.environ['NEURON_RT_INSPECT_ENABLE'] = '1'
-os.environ['NEURON_RT_INSPECT_DEVICE_PROFILE'] = '1'
-os.environ['NEURON_RT_INSPECT_OUTPUT_DIR'] = './output'
+# 1. Run the kernel with runtime inspection on; the runtime writes every NEFF it loads under ./output
+NEURON_RT_INSPECT_ENABLE=1 NEURON_RT_INSPECT_DEVICE_PROFILE=1 NEURON_RT_INSPECT_OUTPUT_DIR=./output \
+    python my_kernel.py
 
-# 2. Run kernel to generate NEFF
-python my_kernel.py
+# 2. Find the NKI kernel NEFF. On torch-neuronx's native "neuron" device a script that runs only
+#    the kernel on the device leaves one neff_*.neff (see "Step 2: Execute Kernel")
+NEFF_PATH=$(find ./output -name 'neff_*.neff' | head -1)
+#    On the torch-xla device, skip the XLA-generated NEFFs instead:
+#    NEFF_PATH=$(python3 scripts/identify-neffs.py ./output my_kernel_func_name)
 
-# 3. Find the NKI kernel NEFF (skip XLA-generated NEFFs)
-NEFF_PATH=$(python3 scripts/identify-neffs.py ./output my_kernel_func_name)
-
-# 4. Capture profile with neuron-explorer
+# 3. Capture profile with neuron-explorer, then take the NTFF it wrote (its name depends on the flags, see Step 4)
 neuron-explorer capture -n $NEFF_PATH -s profile.ntff --profile-nth-exec=2 --enable-dge-notifs
+NTFF_PATH=$(ls -t *.ntff | head -1)
 
-# 5. View results with neuron-explorer
-neuron-explorer view --output-format summary-json -n $NEFF_PATH -s profile.ntff
+# 4. View results with neuron-explorer
+neuron-explorer view --output-format summary-json -n $NEFF_PATH -s $NTFF_PATH
 ```
 
 The workflow generates two key artifacts:
@@ -55,7 +55,7 @@ an explicit `-s` / output path you pass to neuron-explorer   (if given)
     else $PWD/agent_artifacts/data/profiles/<run-name>/   (NEFF, NTFF, summary JSON)
 ```
 
-The relative paths in the examples below (`./profiles/run_001/profile.ntff`) are relative to the project root. Capture must run on the Trainium box that owns the device, so when that box is not your project directory, pass the output path explicitly and copy the pair back into `<root>/agent_artifacts/data/profiles/` — the querying skill then finds it where every other skill looks.
+The relative paths in the examples below (`./profiles/run_001/profile_exec_2.ntff`) are relative to the project root. Capture must run on the Trainium box that owns the device, so when that box is not your project directory, pass the output path explicitly and copy the pair back into `<root>/agent_artifacts/data/profiles/` — the querying skill then finds it where every other skill looks.
 
 ## Prerequisites
 
@@ -87,7 +87,10 @@ os.environ['NEURON_RT_INSPECT_DEVICE_PROFILE'] = '1'
 os.environ['NEURON_RT_INSPECT_OUTPUT_DIR'] = './output'
 
 # Compiler flags for target hardware
-os.environ['NEURON_CC_FLAGS'] = '--target trn2 --lnc 1' # use lnc=2 if explicitely told to.  
+os.environ['NEURON_CC_FLAGS'] = '--target trn2 --lnc 1' # use lnc=2 if explicitely told to.
+# Runtime LNC, matching --lnc. Set it before importing torch_neuronx, which otherwise sets 2 on trn2;
+# an NKI kernel called without brackets then fails to compile with NCC_EVRF066 (kernel LNC=2, neuronx-cc LNC=1).
+os.environ['NEURON_LOGICAL_NC_CONFIG'] = '1'
 
 # Pin to a specific neuron core(s) to avoid conflicts with concurrent sessions
 os.environ['NEURON_RT_VISIBLE_CORES'] = '0' # '0,1', '0-1'
@@ -98,6 +101,7 @@ os.environ['NEURON_RT_VISIBLE_CORES'] = '0' # '0,1', '0-1'
 | `NEURON_RT_INSPECT_ENABLE` | Enable runtime inspection |
 | `NEURON_RT_INSPECT_DEVICE_PROFILE` | Enable device-level profiling |
 | `NEURON_RT_INSPECT_OUTPUT_DIR` | Directory for NEFF output |
+| `NEURON_LOGICAL_NC_CONFIG` | Physical cores per NeuronCore for the runtime; must match `--lnc` (torch-neuronx sets it to 2 on trn2 when unset) |
 | `NEURON_RT_VISIBLE_CORES` | Pin to specific core(s) — prevents contention when multiple agents profile concurrently |
 
 ### Step 2: Execute Kernel
@@ -127,6 +131,19 @@ The runtime creates a subdirectory with instance and process ID naming:
     └── neff_*_vnc_0.neff
 ```
 
+On torch-neuronx's native `neuron` device (torch-neuronx 2.13: an NKI kernel called on tensors
+moved with `.to("neuron")`, or a model run with `torch.compile(backend="neuron")`), each kernel
+the script runs leaves one NEFF (a reference computed on the device adds its own), one folder
+deeper. The runtime adds a barrier NEFF of its own and writes no NTFF there (Step 4 captures one):
+```
+./output/
+├── i-<instance>_pid_<pid>/<session>/neff_<id>_vnc_0.neff
+└── neffs/barrier_<hash>.neff
+```
+torch-neuronx also keeps every NEFF it compiles, with or without the inspect variables, in
+`$TORCH_NEURONX_NEFF_CACHE_DIR` (default `/tmp/neff_cache`) as `<xx>/<yy>/<hash>.neff`;
+`neuron-explorer capture -n` takes these files as they are.
+
 ### Step 3: Create Dedicated Profile Folder
 
 Create a dedicated folder for this profiling iteration. This prevents confusion when comparing multiple optimization attempts:
@@ -139,10 +156,10 @@ Organize profile iterations:
 ```
 ./profiles/
 ├── run_001/              # Baseline profiling
-│   ├── profile.ntff
+│   ├── profile_exec_2.ntff
 │   └── metrics.json
 ├── run_002/              # After first optimization
-│   ├── profile.ntff
+│   ├── profile_exec_2.ntff
 │   └── metrics.json
 └── run_003/              # After second optimization
 ```
@@ -152,8 +169,10 @@ Organize profile iterations:
 Locate the NKI kernel NEFF and capture execution profile:
 
 ```bash
-# Find NKI kernel NEFF by function name (skips XLA-generated NEFFs)
-NEFF_PATH=$(python3 scripts/identify-neffs.py ./output my_kernel_func_name)
+# Find the NKI kernel NEFF. On torch-neuronx's native "neuron" device, the script's one neff_*.neff:
+NEFF_PATH=$(find ./output -name 'neff_*.neff' | head -1)
+# On the torch-xla device, find it by function name (skips XLA-generated NEFFs):
+# NEFF_PATH=$(python3 scripts/identify-neffs.py ./output my_kernel_func_name)
 
 # Capture profile trace
 neuron-explorer capture \
@@ -161,6 +180,9 @@ neuron-explorer capture \
     -s ./profiles/run_001/profile.ntff \
     --profile-nth-exec=2 \
     --enable-dge-notifs
+
+# Take the NTFF capture wrote
+NTFF_PATH=$(ls -t ./profiles/run_001/*.ntff | head -1)
 ```
 
 | Flag | Description |
@@ -170,6 +192,11 @@ neuron-explorer capture \
 | `--profile-nth-exec=2` | Profile the 2nd execution (skip warmup) |
 | `--enable-dge-notifs` | Enable DMA engine notifications for detailed analysis |
 
+Capture names the NTFF after `-s` and the flags. The 1st execution keeps the name and execution N
+adds `_exec_<N>`, so `--profile-nth-exec=2` writes `./profiles/run_001/profile_exec_2.ntff`. A
+multi-worker (collectives) capture also adds `_rank_<worker>`, as in `profile_rank_0_exec_2.ntff`.
+Pass `$NTFF_PATH` to `view`, not a name typed by hand.
+
 ### Step 5: View Results with neuron-explorer (JSON)
 
 Generate a JSON summary of the profile results:
@@ -178,32 +205,34 @@ Generate a JSON summary of the profile results:
 neuron-explorer view \
     --output-format summary-json \
     -n $NEFF_PATH \
-    -s ./profiles/run_001/profile.ntff
+    -s $NTFF_PATH
 ```
 
-This outputs structured JSON with all metrics. Parse for specific values:
+This outputs structured JSON with all metrics, as one object keyed by the trace name
+(`device_profile_profile_exec_2`); `.[]` selects it. Times are in seconds, and `*_percent` fields
+are fractions (0.98 = 98%). Parse for specific values:
 
 ```bash
 neuron-explorer view \
     --output-format summary-json \
     -n $NEFF_PATH \
-    -s ./profiles/run_001/profile.ntff | jq '.latency'
+    -s $NTFF_PATH | jq '.[] | .total_time'
 ```
 
 **Common JSON queries:**
 
 ```bash
-# Get latency in milliseconds
-jq '.latency'
+# Get the kernel's run time in seconds
+jq '.[] | .total_time'
 
 # Get all engine utilizations
-jq '{tensor: .tensor_engine_active_time_percent, vector: .vector_engine_active_time_percent}'
+jq '.[] | {tensor: .tensor_engine_active_time_percent, vector: .vector_engine_active_time_percent}'
 
 # Get memory metrics
-jq '{hbm_read: .hbm_read_bytes, hbm_write: .hbm_write_bytes}'
+jq '.[] | {hbm_read: .hbm_read_bytes, hbm_write: .hbm_write_bytes}'
 
 # Check if memory-bound or compute-bound
-jq '{intensity: .mm_arithmetic_intensity, peak_ratio: .peak_flops_bandwidth_ratio}'
+jq '.[] | {intensity: .mm_arithmetic_intensity, peak_ratio: .peak_flops_bandwidth_ratio}'
 ```
 
 Save the full JSON output for later comparison:
@@ -212,7 +241,7 @@ Save the full JSON output for later comparison:
 neuron-explorer view \
     --output-format summary-json \
     -n $NEFF_PATH \
-    -s ./profiles/run_001/profile.ntff > ./profiles/run_001/metrics.json
+    -s $NTFF_PATH > ./profiles/run_001/metrics.json
 ```
 
 ### Step 6: Querying the profile and/or profile analysis (optional)
@@ -235,7 +264,7 @@ Understanding the generated file structure:
 
 ./profiles/                                  # Organized profile iterations
 ├── run_001/
-│   ├── profile.ntff                        # Execution trace
+│   ├── profile_exec_2.ntff                 # Execution trace
 │   └── metrics.json                        # Summary metrics
 ├── run_002/
 │   └── ...
@@ -263,13 +292,17 @@ NEFF_PATH=$(python3 scripts/identify-neffs.py ./output/i-*_pid_*/ matmul_relu)
 **How it works:** Each NEFF embeds its compile workdir path (`/tmp/.../neuroncc_compile_workdir/<uuid>/`). The script reads the HLO module in that workdir. NKI kernels appear as `custom-call` ops with `AwsNeuronCustomNativeKernel` and carry a base64-encoded JSON blob containing `func_name`, `input_names`, and `output_names`.
 
 **Limitation:** Depends on compile workdirs in `/tmp/` still existing. Run promptly after kernel execution.
+NEFFs from torch-neuronx's native `neuron` device name no `neuroncc_compile_workdir`, and
+torch-neuronx deletes the folder it compiles them in, so the script prints `[XLA:unknown]` for each
+of them and finds no kernel by name. There, run only the kernel on the device and take its one
+`neff_*.neff` (Quick Start step 2).
 
 ## Key Metrics Quick Reference
 
 | Metric | Description | Target |
 |--------|-------------|--------|
-| `latency` | Total kernel execution time (ms) | Lower is better |
-| `tensor_engine_active_time_percent` | TensorE utilization | >90% for compute-bound |
+| `total_time` | Kernel execution time (s) | Lower is better |
+| `tensor_engine_active_time_percent` | TensorE utilization, a fraction (0.98 = 98%) | >0.9 for compute-bound |
 | `hbm_read_bytes` | HBM read traffic | Minimize |
 | `hbm_write_bytes` | HBM write traffic | Minimize |
 | `mm_arithmetic_intensity` | FLOPs per byte of memory traffic | Compare to peak ratio |
@@ -281,15 +314,15 @@ When optimizing a kernel, compare metrics across iterations:
 ```bash
 # Baseline measurement
 neuron-explorer view --output-format summary-json \
-    -n $NEFF -s ./profiles/baseline/profile.ntff > ./profiles/baseline/metrics.json
+    -n $NEFF -s ./profiles/baseline/profile_exec_2.ntff > ./profiles/baseline/metrics.json
 
 # After optimization
 neuron-explorer view --output-format summary-json \
-    -n $NEFF -s ./profiles/optimized/profile.ntff > ./profiles/optimized/metrics.json
+    -n $NEFF -s ./profiles/optimized/profile_exec_2.ntff > ./profiles/optimized/metrics.json
 
 # Compare latencies
-echo "Baseline: $(jq .latency ./profiles/baseline/metrics.json)"
-echo "Optimized: $(jq .latency ./profiles/optimized/metrics.json)"
+echo "Baseline: $(jq '.[] | .total_time' ./profiles/baseline/metrics.json) s"
+echo "Optimized: $(jq '.[] | .total_time' ./profiles/optimized/metrics.json) s"
 ```
 
 **Optimization tracking table:**
@@ -340,6 +373,7 @@ See `examples/basic-profiling-workflow.py` for a complete end-to-end profiling s
 - **Match NEFF to NTFF**: Each NEFF `neff_<ID>_vnc_0.neff` has a matching trace `<ID>_vnc_0.ntff` in the same directory.
 
 **No NEFF file generated:**
+- On torch-neuronx's native `neuron` device the NEFF is one folder deeper: `find ./output -name 'neff_*.neff'`
 - Verify `NEURON_RT_INSPECT_ENABLE=1` is set before imports
 - Check `NEURON_RT_INSPECT_OUTPUT_DIR` path exists and is writable
 - Ensure kernel actually executed (print forces XLA compilation)
@@ -355,7 +389,7 @@ See `examples/basic-profiling-workflow.py` for a complete end-to-end profiling s
 - Use `--profile-nth-exec=2` to skip warmup execution
 - Add `--enable-dge-notifs` for detailed DMA analysis
 - Verify kernel ran successfully before profiling
-- Check NTFF file size is non-trivial: `ls -lh profile.ntff`
+- Check NTFF file size is non-trivial: `ls -lh profile_exec_2.ntff`
 
 **Latency varies between runs:**
 - Use `--profile-nth-exec=2` or higher to skip warmup

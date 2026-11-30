@@ -1,7 +1,7 @@
 """
 Copyright (C) 2024, Amazon.com. All Rights Reserved
 
-NKI baremetal implementation for transpose2d NKI tutorial.
+NKI standalone implementation for the transpose2d NKI tutorial (an @nki.jit kernel called on NumPy arrays).
 """
 
 import numpy as np

@@ -3,7 +3,7 @@
 NKI Migration Guide from Beta 1 to Beta 2
 This topic covers best practices for migrating NKI kernels from the legacy
 `neuronxcc.nki.*` namespace to the new `nki.*` namespace which uses the
-new NKI Compiler. See [About NKI Beta Versions](../../optimization/nki-beta-versions.md#nki-beta-versions) and [About the NKI Compiler](../../programming/nki-compiler.md#nki-compiler-about)
+new NKI Compiler. See [About NKI Beta Versions](../../optimization/nki-beta-versions.md#nki-beta-versions) and [About the NKI Compiler](../../deep-dives/nki-compiler.md#about-the-nki-compiler)
 for more in-depth information.
 
 ## Background: NKI has a Compiler!
@@ -61,7 +61,7 @@ These are the key items to migrate existing kernel to the Beta 2 NKI Compiler.
 
 ### What features in `neuronxcc.nki.*` are not available in `nki.*`?
 
-* `arange` has been removed, use slicing or [NKI Access Patterns](../../programming/nki-aps.md#nki-aps)
+* `arange` has been removed, use slicing or [NKI Access Patterns](../../deep-dives/nki-aps.md#nki-access-patterns)
 
 * The `mask` parameter is no longer supported
 
@@ -236,7 +236,7 @@ t[0:128, 0:8*64]
 
 
 If your use case cannot be represented with the slicing syntax above, see
-[NKI Access Patterns](../../programming/nki-aps.md#nki-aps).
+[NKI Access Patterns](../../deep-dives/nki-aps.md#nki-access-patterns).
 
 ## Changes in NKI Beta 2 from Beta 1
 
@@ -720,6 +720,6 @@ for w in range(W):
 
 ### Further reading
 
-* [About the NKI Compiler](../../programming/nki-compiler.md)
+* [About the NKI Compiler](../../deep-dives/nki-compiler.md)
 
 * [NKI API Reference Manual](../../programming/api/index.md)

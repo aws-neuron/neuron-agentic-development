@@ -40,13 +40,14 @@ proportionally; "1" = unchanged (replicated); "×d" = grows.
 
 > **Caveat — the compute 1/d does NOT continue to net-reduce latency once
 > collective traffic dominates.** The "Latency 1/d" row is the *compute* term only; the
-> communication term grows with d. On a collective-bound graph the two cross over, and the
-> latency/throughput optimum becomes an **interior TP degree**, not the maximum: past the
-> crossover, per-rank matmul compute has shrunk to where the added all-gather/reduce-scatter
-> cost (which grows with d) exceeds the marginal matmul savings. Practical rule: when the
-> planner predicts a collective-heavy prefill config, expect an interior TP optimum and
-> validate the top one or two degrees empirically rather than assuming monotonic 1/d
-> latency. *(Annotate before applying to decode/generative workloads.)*
+> communication term grows with d. If the two cross over inside the valid TP set, the
+> latency optimum sits **below the maximum degree**: past the crossover, per-rank matmul
+> compute has shrunk to where the added all-gather/reduce-scatter cost (which grows with d)
+> exceeds the marginal matmul savings. Whether a crossover occurs is a result of the sweep,
+> not an expectation: measured TTFT on trn2 campaigns (gemma, gpt-oss, Qwen, Granite,
+> 2026-11) fell or stayed flat up to the largest TP on the node. Sweep the valid TP set and
+> validate the top degrees empirically rather than assuming monotonic 1/d latency.
+> *(Annotate before applying to decode/generative workloads.)*
 
 
 ### Pipeline parallelism (PP) — split layers into d sequential stages
@@ -75,11 +76,16 @@ PP is the throughput-vs-latency trap: it divides the steady-state per-token *rat
 | Compute (matmul) | **1/d** (prefill) | shards prefill/sequence compute; decode token is single |
 | Weight memory | **1** (replicated) | every CP rank holds full weights |
 | KV-cache memory | **1/d** | shards the sequence dimension of the cache |
-| Communication | **+ K/V ring** | `2bsh(d−1)/d · 1/g` per layer, divided by GQA ratio g=n_q/n_kv |
+| Communication | **+ Q/LSE/output merge** | Gather the active Q slice, gather partial fp32 LSE values, then merge partial outputs. Runtime auto mode uses ReduceScatter at DCP2 and NKI AllToAll at DCP4+. Historical KV remains sequence-sharded and local. |
 | Latency | **1/d** *only when KV-bound* | relieves a KV-read bind; otherwise just adds cores |
 
-CP is the long-context lever: it shards the KV cache (no replication ceiling, unlike TP)
-and prefill compute with no sequential-stage penalty. The cost is replicated weights.
+CP is the long-context lever: it shards the KV cache and prefill compute with no
+sequential-stage penalty. Global decode DCP only reclaims existing KV-head replication,
+so its useful degree is bounded by `TP / n_kv_heads` for GQA and by `TP` for MLA.
+The requested degree must satisfy that bound exactly; the planner rejects rather than
+silently clamping it. The current graph-wide vLLM setting is not emitted for hybrid
+`SlidingWindowSpec` models because those require DCP1. Selective per-attention DCP needs
+an explicitly supported framework route.
 
 ### Data parallelism (DP) — d independent replicas
 
@@ -100,19 +106,16 @@ the weights wins. Real DP adds load-balancing and (shared-prefix) coordination o
 
 | Term | Per-device cost | Note |
 |---|---|---|
-| Compute (expert matmul) | **1/d** | each rank runs only the experts it hosts |
+| Compute (expert matmul) | **1/d** of every DP engine's tokens | each rank runs only the experts it hosts, on the tokens the dispatch delivers; the busiest partition's routed pairs are charged |
 | Weight memory (experts) | **1/d** | expert params split |
 | Weight memory (router) | **1** | the gate is replicated on every rank, so it never shrinks with sharding — its per-device share grows with TP and with num_experts |
 | KV-cache memory | **1** | attention/KV is not expert-sharded |
-| Communication | **wider FFN AllReduce** | the MoE layers' output reduction spans the expert grid (`d`) instead of TP; ring-optimal, no bisection term |
+| Communication | **dispatch + combine** | per MoE layer, the cheapest legal realization (gather, sequence-parallel gather, all-to-all over the EP column) in place of the FFN AllReduce over TP |
 
 EP only applies to MoE models (dense models like gemma-4-31B have no experts → EP is a
-no-op). Tokens are **not** routed to a core subset: every rank in the grid holds all tokens,
-runs its local experts, and one AllReduce sums the partial FFN outputs (design.md §2.2). So
-there is no all-to-all to budget for — the only EP communication cost is the *increment* from
-widening a collective the TP term already charges, which is zero at `d = TP`. A token-dispatch
-implementation would instead cost an all-to-all dispatch+combine and divide expert compute by
-TP alone; that is a different machine from the one this model prices.
+no-op). Each DP engine owns its requests; the dispatch delivers every engine's tokens to the
+ranks hosting their experts and the combine returns the outputs (design.md, "The MoE
+component"). At `d = TP` the gather's reduction is the AllReduce the TP term already charges.
 
 ## Choosing an axis by objective
 
@@ -122,8 +125,8 @@ TP alone; that is a different machine from the one this model prices.
   tuned below max, **+CP** at long context to keep KV off the critical path. Never PP.
 - **Prefill / TTFT** → **PP=1** always; scale cores via **CP** as context grows.
 - **Long context (KV-bound)** → **CP** shards the cache without TP's replication ceiling.
-- **MoE** → **EP** for the expert weights; its only comm cost is widening the MoE layers'
-  FFN AllReduce from TP to the expert grid (zero when the grid is the TP group).
+- **MoE** → **EP** for the expert weights; across DP engines it pays the dispatch and the
+  combine per MoE layer (nothing extra when the grid is the TP group).
 
 ## Speculative decoding — not a sharding axis
 

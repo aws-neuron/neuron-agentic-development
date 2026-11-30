@@ -1,6 +1,6 @@
 ---
 name: neuron-framework-autoport-vllm-neuron
-description: Port a HuggingFace model architecture to the vLLM-Neuron Trainium2 backend. Handles architecture research, code generation, and validation.
+description: Port a HuggingFace model architecture to the vLLM-Neuron Trainium2 backend. Handles architecture research, code generation, and validation, including Disaggregated Inference (DI) support, both colocated single-node and multi-node prefill/decode, and speculative decoding (the port as an EAGLE3 or native-MTP target).
 allowed-tools: Read Write Edit Bash Grep Glob WebFetch Agent Skill
 argument-hint: "<model-name> <hf-model-id> [--review]"
 ---
@@ -37,7 +37,7 @@ Ensure the agent-level prerequisites have been completed (venv activation, packa
 > **Cache hygiene (read before trusting any validation result):**
 > - Do NOT proactively clear `/var/tmp/neuron-compile-cache` — it is a shared system directory and other processes or users may depend on it. Only clear it reactively on a `[NLA001]` JSON parse error or `FileNotFoundError` on neff_output paths.
 > - When `$HOME` is on NFS/Lustre the vLLM runner falls back to a *separate* compile cache under `/tmp/vllm_neuron_wdir_$USER/neuron/compile_cache` (see `vllm_neuron/envs.py`, `os.path.expandvars("/tmp/vllm_neuron_wdir_$USER")`). The runner **logs the resolved path** on startup (`Default compile cache path ... is on a remote filesystem ... Falling back to <PATH>.`). **Do not guess the path** — `expandvars` leaves a literal `$USER` in the directory name when the `USER` env var is unset (common under Slurm/`srun`) but expands it when set, so a shell `rm -rf /tmp/vllm_neuron_wdir_$USER/...` can resolve to a *different* directory than the runner used. To clear it, copy the exact `Falling back to ...` path from the run log and `rm -rf '<that exact path>'/*` (single-quote to stop the shell re-expanding `$USER`) — and only reactively.
-> - **A run that hits a stale/poisoned cache can silently PASS validation against the OLD graph.** After any change to `model.py`, before trusting a smoke/logit/equivalence result, confirm the graph was actually recompiled. The compiler logs one line per graph: a cache hit prints `Using a cached neff at <path>`, a fresh compile prints `Compilation Successfully Completed for <name>`. There is **no** aggregate summary line — count the individual lines. If the run shows only `Using a cached neff` lines after you edited the model, you validated the stale graph. When in doubt, clear the correct cache path (from the log line above) and re-run.
+> - **A run that hits a stale/poisoned cache can silently PASS validation against the OLD graph.** After any change to `model.py`, before trusting a smoke/logit/equivalence result, confirm the graph was actually recompiled. The compiler logs one line per graph: a cache hit prints `Using a cached neff at <path>`, a fresh compile prints `Compilation Successfully Completed for <name>` (XLA route; on `neuron_native` neither line appears — compare the compile-cache directory's entries and timestamps before and after the run instead). There is **no** aggregate summary line — count the individual lines. If the run shows only `Using a cached neff` lines after you edited the model, you validated the stale graph. When in doubt, clear the correct cache path (from the log line above) and re-run.
 
 ## Step 0: Parse & Detect State
 
@@ -320,6 +320,30 @@ Using the traits from 1a/1b, fill this table BEFORE choosing a reference or writ
 
 If any row triggers on an architecture the reference table has no clean row for, say so explicitly in the Step 2 analysis rather than proceeding as a 'standard' port.
 
+**1i. Evaluate Disaggregated Inference (DI) feasibility (every model):**
+
+Every port must also serve under DI, with prefill engines shipping KV to decode engines over
+NIXL (Step 12). DI needs no DI-specific model code at equal prefill/decode TP. It does need a
+KV layout the connector can register. Read `references/disaggregated-inference.md` §1 and
+record, per candidate TP:
+- K1/K2: every layer gets the runner's `(2, …)` K/V cache, and every piece of per-request state that decode reads lives in that cache. Two cases fail and make DI **unsupported** for the architecture:
+  - K-only layers (`k_cache_only` / `key_only`);
+  - linear-attention / DeltaNet / SSM / conv layers with recurrent state. If the state sits in model buffers it is never transferred (K2). If it sits inside the KV cache it is transferred, but decode re-runs the last prompt token on a state that already includes it (K7). Both are unsupported.
+
+  If either applies, record ❌ with the reason and skip Step 12. Reference §1 says where such a port keeps the state meanwhile. MLA stored as a 1-head K/V pair (`deepseek_v32`) passes K1/K2, but vLLM still flags the architecture as MLA: check K9 (`use_mla` must be False; set `VLLM_MLA_DISABLE=1` on every DI engine).
+- K4: per-rank page bytes `max(1, num_kv_heads // tp) * head_size * dtype_bytes` are identical for every layer type. Hybrid SWA/global models with different `(kv_heads, head_dim)` per layer type often pass at some TPs and fail at others. List the TPs where K4 holds.
+- H2: hybrid TP (prefill TP ≠ decode TP) only if every layer has the same KV-head count. Otherwise DI uses equal TP on both roles.
+
+**1j. Evaluate speculative-decoding feasibility (every model):**
+
+Every port also serves as a speculative-decoding target (Step 13). Read
+`references/speculative-decoding.md` §1 and record: the methods the runner accepts (grep it), the
+method for this model (native MTP if the checkpoint ships nextn weights and the tree has an `mtp`
+proposer; EAGLE3 if a published head fits; otherwise EAGLE3 with the synthetic head), rules F1-F8
+with evidence, and the output of `scripts/spec/check_spec_config.py` for each planned method and
+TP. Recurrent per-request state (SSM, GDN, conv) makes spec unsupported unless the port implements
+the rollback in §3.2: record ❌ with a `rollback_path` estimate and skip Step 13.
+
 ### Step 2: Architecture Analysis
 
 Present a summary comparing this model to the reference:
@@ -339,12 +363,15 @@ Recommended TP: <size>
 | MLP     | SwiGLU    | ...        | ...           |
 | MoE     | N/A       | ...        | ...           |
 | EP      | N/A       | ...        | ...           |
+| DI      | K/V slabs | ...        | ...           |
 | Decoder | Pre-norm  | ...        | ...           |
 | Backbone | Standard | ...        | ...           |
 | LM Head | Tied      | ...        | ...           |
 
 Known pitfalls: <list any that apply>
 EP required: <yes/no — if yes, list ep_degree, tp_sub, world_size>
+DI: <supported / unsupported (reason)>; TPs where K4 holds: <list>; hybrid TP: no unless the port implements DCP (H1); SWA (needs --no-disable-hybrid-kv-cache-manager): <yes/no>
+Spec: <method(s) | unsupported (rule)>; draft: <HF id | sibling head | synthetic>; TPs where the draft shards: <list>; aux ids: <ids>
 ```
 
 If `--review` flag is set: ask the user to confirm or override decisions.
@@ -584,6 +611,11 @@ If a `sort`/topk compile error still appears, hand off to the compiler-debugging
 
 **`load_weights_lite()` (CPU Compilation)**: During CPU Compilation (`VLLM_NEURON_CPU_COMPILE=1`) the model is instantiated on the `meta` device and `load_weights_lite()` is called instead of `load_weights()`. Implement it if the checkpoint has tensors that must be baked into the compiled graph as compile-time constants (e.g., FP8 dequant scale tensors) — read just those tensors on CPU, leave everything else on meta. If the model has no such requirement, the base-class no-op default is fine.
 
+**Speculative-decoding target surface** (unless Step 1j found it unsupported): write it with the
+backbone and CausalLM, not afterwards — the aux tap sits in the layer loop and the verify pass
+constrains every decode shortcut. Follow `references/speculative-decoding.md` §2 (EAGLE3) and §3
+(native MTP, recurrent state).
+
 Rename ALL classes with the model's PascalCase prefix (e.g., `LlamaRMSNorm` → `YiRMSNorm`).
 
 ### Step 5: Register the Model
@@ -606,7 +638,7 @@ python3 -c "from transformers import AutoConfig; c = AutoConfig.from_pretrained(
 
 1. Create `examples/vllm_neuron/models/MODEL_NAME/run.py` from `templates/run.py.template`
 2. Create `examples/vllm_neuron/models/MODEL_NAME/results/results.md` from `templates/results.md.template`
-3. Create `vllm_neuron/model/MODEL_NAME/README.md` per the model bringup guide located in Step 1c (Step 10 of that guide). It must include an architecture parameter table, key differences from the reference model, and a feature status table (TP/SP/DP/EP, Eagle3, FP8 KV cache, etc. with ✅/❌/N/A and notes) — every parallelism block that was kept, removed, or deferred must be accounted for.
+3. Create `vllm_neuron/model/MODEL_NAME/README.md` per the model README section of the guide located in Step 1c. It must include an architecture parameter table, key differences from the reference model, and a feature status table (TP/SP/DP/EP, Spec EAGLE3, Spec MTP, FP8 KV cache, **DI colocated**, **DI multi-node**, **DI hybrid TP**, etc. with ✅/❌/N/A and notes) — every parallelism block that was kept, removed, or deferred must be accounted for.
 
 Every ❌/⚠️ in the feature status table MUST be qualified as exactly one of:
 - **compile-blocked** — does not compile/run on device at all (hard blocker),
@@ -654,7 +686,7 @@ Before reporting completion, verify:
   If a block is hand-rolled, the blocker reason must be a concrete capability gap (e.g. 'attention_decode has no multiplicative output-gate hook', 'head_dim=256 > 128 kernel cap') — not 'future work'. Do NOT cite 'moe_tkg is bf16-incapable': `moe_tkg` supports bfloat16, MXFP4 (uint16), and STATIC_MX FP8 (uint32) — verify the actual dtype/shape constraint in the kernel source before claiming it as a blocker.
 
   A grep hit for a hand-rolled idiom (`einsum`, `matmul(...transpose)+softmax`, `range()+argmax`, `F.silu(...)*`) is an investigation signal, not an automatic defect — iterative-argmax is the mandated top-k workaround, manual matmul+softmax decode is legitimate alongside `NF.flash_attention` prefill, and MLA einsum / per-expert `F.silu(gate)*up` are intended in shipping models. It is a defect only if the block lacks a verified blocker in the Step 2b table.
-- [ ] For MoE models: router gate weights are float32, not bf16
+- [ ] For MoE models: router gate weights are float32, not bf16 — the `nn.Parameter` itself must be fp32. A bf16 parameter cast to fp32 at use still rounds: the compiled graph rounds the router input to bf16, as found in a MiMo-V2 port. Check that device router logits match an fp32 replay to about 1e-6.
 - [ ] Normalization type matches HF source (read forward(), don't trust class name)
 - [ ] **Any framework-fit adaptation that changes the model's OUTPUT is recorded as a
       profiling watch-item.** When porting into (or adapting a pre-ported bundle to) a
@@ -674,6 +706,27 @@ Before reporting completion, verify:
 - [ ] Router gate weight is replicated (full copy on every rank), not EP-sharded
 - [ ] Embedding and LM head use sp_group.world_size for vocab sharding
 - [ ] run.py uses `tensor_parallel_size=world_size`, `enable_expert_parallel=True`, `ep_degree` in neuron_config
+
+**DI checks (every model, see `references/disaggregated-inference.md` §1, §7):**
+- [ ] `get_kv_spec()` reports **per-rank** `num_kv_heads` and sets `sliding_window_size` on every SWA layer
+- [ ] `bind_kv_cache` binds the runner's `[k, v]` views and does not clone, copy, or re-lay-out them
+- [ ] The K4 page-bytes table is recorded, and DI tests target only TPs where it holds
+- [ ] Prefill-only state outside the KV cache (if any) is rebuilt on the decode path, because decode recomputes the last prompt token
+- [ ] The DI logit check runs on decode-0's API node and asserts decode `Num successful transfers` > 0; other nodes do not fail on the checker's planned shutdown
+- [ ] Engine across nodes: one deterministic `engine_id` and side-channel port per engine, `--headless` on its non-head nodes, `nodeCount` = (P+D)×N, distinct API/proxy ports
+- [ ] Engine master and rendezvous ports do not collide with the port's own helper ports (status boards, TCPStores)
+- [ ] The DI test restores every env var it sets (the tree's module-scoped `_env_leak_detector` fails the module otherwise)
+- [ ] The DI test reuses the port's own reference, prompts and tolerances, and has no `try/except`
+- [ ] DI entries use the tree's `backends:` (`neuron_native`) and device runs used that route
+- [ ] Any framework patch is a separate commit, listed in `framework_changes`, with the port's CI re-run
+
+**Spec-decode checks** (every spec-supported model; `references/speculative-decoding.md` §2-§3):
+- [ ] `@async_speculative_decoding` and `SupportsEagle3` (or `enable_mtp_hidden_output`) on the CausalLM; `positions`, `attn_metadata`, `spec_decode_metadata` taken by keyword
+- [ ] Aux states are the input of each configured layer, gathered on SP prefill, in the model dtype, concatenated on device
+- [ ] Return arity matches the §2 table; spec runs with on-device sampling
+- [ ] Prefill vs decode decided only by `decode_token_threshold`; no one-token decode shortcut when `spec_decode_metadata` is set; logits for all `B*(1+k)` rows
+- [ ] Recurrent state: rolled back with the bitwise CPU gate passing, or spec recorded ❌ (F2)
+- [ ] Spec tests reuse the port's reference, prompts and tolerances; a synthetic head is built by the tests, never committed
 
 Print summary: files created/modified, line counts, and any warnings.
 
@@ -782,12 +835,12 @@ Check for:
 - DGE scatter/gather out-of-bound / `status=5` (DGE OOB, often from an unclamped `slot_mapping`/`block_table` with `PAD_SLOT_ID=-1`) / other runtime status codes → these are compile/runtime-artifact failures. First re-check the model-code causes in this list; if none apply, **dispatch the compiler-debugging agent** rather than hand-grepping FX dumps — it owns replica-group / collective-topology localization (read from the compiled graph's `replica_groups`, NOT Python group names), DGE-OOB / `PAD_SLOT_ID` clamping (`torch.where(slot>=0, slot, garbage_slot)`, not `clamp(min=0)` which corrupts block0), and runtime status-code triage.
 - OOM during weight loading → Expert weights not filtered by EP rank. Check that `load_weights` only maps `range(local_expert_start, local_expert_start + num_local_experts)`.
 - Garbage output but no crash → Check O_proj/down_proj scaling (missing `div_(ep_degree)`?). Check router gate is replicated (NOT EP-sharded). Check shared expert division by ep_degree after collective.
-- Compilation OOM/timeout → With many experts in a loop, the compiler unrolls all iterations. For production, switch to `NF.moe_cte` (prefill) and `NF.moe_block_tkg` (decode) kernels. If switching kernels still OOMs or times out at compile, dispatch the compiler-debugging agent (it covers `NCC_EOOM002` compile-time graph-I/O blowup, distinct from runtime HBM).
+- Compilation OOM/timeout → With many experts in a loop, the compiler unrolls all iterations. For production, switch to `NF.moe_cte` (prefill) and `NF.moe_block_tkg` (decode) kernels. If switching kernels still OOMs or times out at compile, hand off to `neuron-nki-debugger-agent` (`NCC_EOOM002` is a compile-time graph-I/O blowup, distinct from runtime HBM).
 - Run EP models with: `NEURON_SKIP_EFA_AFFINITY=1 VLLM_NEURON_SWITCH_CC=1 python run.py`
 
-**Compiler-debugging agent hand-off (compile / lower / trace / runtime failures).**
+**Compiler-debugging hand-off (compile / lower / trace / runtime failures).**
 
-Dispatch the `experimental-neuron-autoport-compiler-debugging-agent` (a subagent equipped with the `experimental-neuron-autoport-compiler-debugging-vllm-neuron` skill) and hand it the failing run's compile-cache dir, `model.py`, and the run/worker log; apply the fix it returns. On a harness without agent dispatch, invoke the `experimental-neuron-autoport-compiler-debugging-vllm-neuron` skill directly instead.
+Dispatch `neuron-nki-debugger-agent` (with the `neuron-nki-debugging` skill) and hand it the failing run's compile-cache dir, `model.py`, and the run/worker log; apply the fix it returns. On a harness without agent dispatch, invoke the `neuron-nki-debugging` skill directly instead.
 
 STOP local guessing and hand off when you see any of:
 - `neuronx-cc compilation failed with 70` / driver "error 70" (overloaded — the agent reads per-rank `log-neuron-cc.txt` for the real code).
@@ -814,7 +867,7 @@ rediscover if hit blind.** See
 §6 for the full detail; summarized here for convenience:
 
 - **`NEURON_VISIBLE_DEVICES` must list exactly `tensor_parallel_size` entries** — one ID
-  per logical core (trn2.48xlarge = 32 logical cores at LNC=2). Fewer/more entries than
+  per logical core (trn2.48xlarge = 64 logical cores at LNC=2, IDs 0-63 in `neuron-ls`). Fewer/more entries than
   `tensor_parallel_size` fails at worker init with
   `AssertionError: len(neuron_visible_devices) == num_local_ranks` — this is **not**
   evidence of a lower hardware core-count ceiling, it's a request/device-list size
@@ -861,19 +914,19 @@ Update `results/results.md` with online serving results.
 
 ### Step 10: Logit Validation
 
-Generate the canonical logit validation test from this skill's `templates/test_logit_validation.py.template` and run it.
+Run the logit validation examples in `examples/vllm_neuron/accuracy/`. Each computes FP32 and BF16 HuggingFace CPU references and validates the Neuron logits against them with `vllm_neuron.accuracy.logit_validation.multi_prompt_logit_validation` (design: `docs/design/accuracy/logit_validation_design.md`).
 
-1. Create the test directory following the current layout convention: `test/vllm_neuron/model/MODEL_NAME/bf16/e2e/` (precision tier, then `e2e/`) — see existing tests like `test/vllm_neuron/model/gpt_oss/bf16/e2e/test_logits.py` for the pattern (`ls test/vllm_neuron/model/*/*/e2e/test_logits.py` to find one in your tree).
-2. Generate `test/vllm_neuron/model/MODEL_NAME/bf16/e2e/test_logits.py` from the template, filling in all `{{...}}` variables based on the model's architecture (hidden_size, TP sizes, batch sizes, HF model ID, etc.). Reference existing tests in `test/vllm_neuron/model/` for examples of how other models fill in these variables.
-3. Run the sanity tests first (they're fast):
+1. Run offline validation first (it's faster):
 ```bash
-NEURON_SKIP_EFA_AFFINITY=1 pytest test/vllm_neuron/model/MODEL_NAME/bf16/e2e/test_logits.py -m "offline_serving" -v --timeout=3600
+NEURON_SKIP_EFA_AFFINITY=1 python examples/vllm_neuron/accuracy/run_logit_validation_offline.py --model HF_MODEL_ID --tp-size TP_SIZE
 ```
 
-4. If sanity tests pass, run the online serving test at a small seq_len:
+2. If it passes, run online validation (it starts and stops its own server):
 ```bash
-NEURON_SKIP_EFA_AFFINITY=1 pytest test/vllm_neuron/model/MODEL_NAME/bf16/e2e/test_logits.py -m "online_serving and seq256" -v --timeout=7200
+NEURON_SKIP_EFA_AFFINITY=1 python examples/vllm_neuron/accuracy/run_logit_validation_online.py --model HF_MODEL_ID --tp-size TP_SIZE
 ```
+
+Both scripts also take `--max-model-len`, `--kv-segment-size` and `--max-num-seqs`. If the port needs other `neuron_config` settings, run an edited copy of the script that changes only the `neuron_config` and keeps the validation call as-is.
 
 **Interpreting results:** The logit validation compares Neuron output logits against a HuggingFace CPU reference at various top-k levels (5, 50, 1000, all). Results are reported as sigma values:
 - **< 3 sigma**: Excellent — within normal numerical noise
@@ -934,6 +987,122 @@ For vLLM-Neuron-specific behaviors (weight transpositions, forward signature, TP
 
 If you conclude the equivalence skill genuinely does not fit, record the specific reason in results.md and state what you validated instead (do not silently skip it).
 
+### Step 12: Disaggregated Inference (DI)
+
+Every port must support DI in both flavors, except that colocated DI is N/A when one engine
+needs more than one node (reference §7). Colocated means P and D engines on one trn2
+with disjoint core windows. Multi-node means one engine per node, or, for ports whose engine
+already spans `N` nodes, one API node plus `N-1` headless nodes per engine (`nodeCount` =
+(P+D)×N; record colocated N/A and skip D1/D2). Skip this step only if Step
+1i found DI unsupported for the architecture, and record that ❌ with its reason. **Read
+`references/disaggregated-inference.md` first.** It holds the connector rules, the env/port/core
+layout, the failure triage table, and the CI manifest entries. The Gemma4 DI tests on
+`feat/gemma4-di-tests` are the reference where the tree has them; otherwise use the tree's own DI tests
+(`find test -name 'test_logits_di*.py'`) for conventions, but keep the template's peer discovery. Run every device rung on the route the CI entry
+declares: `backends: [neuron_native]` → `VLLM_NEURON_BACKEND=neuron_native`. The
+XLA route (`vllm_neuron`) is deprecated and produced false failures. Run the reference's §4 backend
+preflight first: if the image has no `neuron` c10d backend, get the tree's CI image; XLA-route runs are reported as
+not counted.
+
+1. **Generate the DI artifacts** from this skill's templates. Fill only the `{{UPPER_SNAKE}}`
+   tokens: inside the Python f-strings a bare `{{` / `}}` is an f-string brace escape, not a
+   placeholder. Put each test next to the model's colocated `test_logits.py`. That is
+   `test/models/<family>/<variant>/bf16/e2e/` on current trees, or
+   `test/vllm_neuron/model/MODEL_NAME/bf16/e2e/` on older ones; locate it with `find`, do not
+   assume it. When the port has no colocated `test_logits.py` (large multi-node ports often
+   have their own serving test and helpers), put the DI test in the port's own test dir.
+   - `examples/vllm_neuron/models/MODEL_NAME/di/run_di_server.sh` and `run_di_proxy.sh` from
+     `templates/run_di_server.sh.template` / `run_di_proxy.sh.template` (`chmod +x`).
+   - `.../e2e/test_logits_di.py` from `templates/test_logits_di.py.template`:
+     - Reuse the port's own reference, prompts and tolerances, so DI compares against the same golden as the colocated test. Fill the template's reference hook with whatever produces the colocated test's reference: `get_goldens_with_cache` where the test calls it directly, or the function its helper uses internally (for `run_logit_test_flow` that is `logit_test_flow._get_reference_logits`, not `get_goldens_with_cache`), or the port's own HF reference (reference §7).
+     - `SEQ_LEN` is the port's logit test value; when that test is a grid of sequence lengths, use its sanity shape, or the smallest grid value that fits the prompt plus the generated tokens. `DI_TOL_MAP` is a literal copy of the tol map the port's logit test passes to its helper; when the port has several (for example `ODS_TOL_MAP` and `ONLINE_TOL_MAP`), take the one whose sampling config matches the DI servers (the template serves greedy on-device sampling, so the ODS map) (for `run_logit_test_flow` ports, the colocated sanity test's map; it has no symbol of that name to import). Use `None` when the port passes none, and never copy a tol map from a helper the port does not use.
+     - Restore every env var the test sets, at the scope it is set. The tree's module-scoped `_env_leak_detector` (`test/vllm_neuron/conftest.py`) fails the module otherwise (reference §7).
+     - `TP_PARAMS` lists only TPs where K4 holds and `2*TP <= 64` (multi-node only: TPs the port's engine supports). Do not test every such TP: take one primary TP plus at most one more. The primary is the TP the port's CI or recipe validates; if the CI runs a whole TP grid, take the recipe's validated TP, preferring the largest one that replicates KV heads and still fits (if none replicates KV heads, the largest that fits).
+     - `PYTEST_MARKER` is an existing marker from the tree's `pytest.ini` (reuse `di_test`; §6 lists the DI markers).
+     - `NODES_PER_ENGINE` is 1, or the node count of the port's multi-node engine. A port that drives multi-node tests through a `launch_*.py` launcher keeps that pattern for DI (reference §7).
+     - `EXTRA_SERVE_ARGS` carries model-specific serve flags. Use
+       `--no-disable-hybrid-kv-cache-manager` for SWA models whose `get_kv_spec()` sets `sliding_window_size` (a port that keeps a full-length cache on its sliding layers does not need it) and `--limit-mm-per-prompt` for
+       multimodal checkpoints served text-only (reference §2: 0 for every modality the model supports).
+     - Keep the tree's peer discovery out of it: the template's `_discover_nodes` (MPI allgather) is what makes the test run under any launcher. In-tree DI tests that call `detect_di_role` directly resolve `<prefix>-worker-<i>` pod hostnames: their colocated test aborts on any multi-worker MPIJob, and their multi-node test only works on MPIJob-style hosts.
+   - `.../performance/test_di_throughput.py` from `templates/test_di_throughput.py.template`
+     (optional, manual suite):
+     - Topologies keep `(P+D)*TP <= 64`.
+     - Fill `EXTRA_ONLINE_CFG_FIELDS` only with `OnlineCfg` fields that exist in this tree. `kv_cache_dtype`, `limit_mm_per_prompt` and `distributed_timeout_seconds` are not on every branch.
+   - Only when contributing the port to a vllm-neuron tree whose CI registers DI tests: DI entries in `ci/test-manifest-di.yaml`, one colocated (unless N/A) and one multi-node, per §6 of the reference (`backends:` as the neighbouring entries, `neuron_native` for these ports; no `NEURON_SKIP_EFA_AFFINITY` on multi-node).
+   - If the model's colocated `test_gsm8k.py` exposes its limit, threshold and buckets as importable constants for
+     the DI shape, also add `test_gsm8k_di.py` importing them (Gemma4's pattern). Otherwise skip it and record why.
+2. **D1 — colocated smoke.** Start these in order, each in its own shell:
+   - `ROLE=prefill ./run_di_server.sh`;
+   - `ROLE=decode ./run_di_server.sh`;
+   - `./run_di_proxy.sh`. It sends the one completion itself, prints it, and keeps the proxy running: stop it
+     (and both servers) when done. D1 uses the scripts' serve config, which is simpler than the test's (no
+     on-device-sampling/quantization keys); D2 is the rung that uses the port's config.
+
+   Pass when:
+   - both servers are healthy;
+   - the decode log shows the NIXL handshake and a completed KV transfer;
+   - the greedy completion matches a **non-DI server started with the same flags** (the same
+     script with the connector removed), not `run.py`, whose prompt and config usually differ.
+     A divergence at a near tie (check the HF top-2 logit margin at the first differing token)
+     is not a D1 failure: D2 is the correctness gate.
+3. **D2 — colocated DI logit validation:**
+   ```bash
+   FI_EFA_ENABLE_SHM_TRANSFER=0 mpirun --allow-run-as-root --oversubscribe -n 2 -x FI_EFA_ENABLE_SHM_TRANSFER -x PATH -x VLLM_NEURON_BACKEND python -m pytest <path>/test_logits_di.py::test_di_1p1d_logit_validation -k tp<N> -v --timeout=14400
+   ```
+   This reuses the Step 10 goldens and tolerances, so the results compare directly with the
+   colocated run. The gate is the helper's per-prompt top-k errors (K5/K50/K1000/All) against
+   `DI_TOL_MAP`; the aggregate block it prints (`agg_sigma_ratio`, "≤1.0 = pass") is informational.
+   The transfer check is `Num successful transfers` > 0: the count itself differs between vLLM
+   lines for the same run, so never compare counts. A throughput number never substitutes for this gate. As in Step 10, report
+   a sigma failure and continue. Do not treat it as a hard blocker.
+4. **D3 — multi-node DI**, `test_di_multi_node_1p1d_logit_validation` on (P+D)×N nodes. On
+   whatever cluster the user has: ask how they launch multi-node MPI jobs (or detect it) and
+   start one MPI rank per node in one `COMM_WORLD`, prefill nodes first: `mpirun -N 1 --hostfile`,
+   `srun --mpi=pmix`, an MPIJob (Kubernetes MPI operator; in CI, the §6 entry), or `mpiexec`. Meet the per-node
+   requirements and run the node preflight in reference §4 D3 first. Pass is pytest rc 0
+   on every node and decode `Num successful transfers` > 0. If there are not enough nodes, record
+   `multi-node: not run`, never ✅. If nodes exist but none passes the preflight (reference §4
+   D3), one empirical attempt is allowed; on failure record `multi-node: not run` with the
+   failure signature and the preflight output.
+5. **Framework changes**, only on their symptom (reference K8 and §5). Prefer a port-side fix:
+   a wrong KV-head shard order (K8) is fixed in the port. For an MoE DI miss by a hair with non-DI
+   passing, rule out precision defects first; use the framework's keep-prefill-KV switch
+   (`VLLM_NEURON_DI_KEEP_PREFILL_LAST_KV`) only if the tree already has it, otherwise report the
+   sigma miss as a known DI limitation. Do not carry large connector/scheduler changes in a port.
+   Any framework change that is needed (e.g. the §5 runner step-shape gate) is a separate framework
+   commit, `framework_changes` recorded, the port's CI re-run (at least its
+   non-DI logit sanity test, plus every test that exercises the changed path, e.g. a multimodal logit test for a
+   change to encoder inputs).
+6. Record the D0–D3 results (and D4 if run) in `results/results.md` and in the README feature table
+   (or wherever the tree keeps the port's feature table, e.g. `docs/model-recipes/<model>.md`)
+   (create them from `templates/results.md.template` and Step 6 if the port has neither).
+
+A K1–K4 assert at server start means "DI unsupported" (at this TP, for K4). It is not a
+connector bug: record it, and do not patch `vllm_neuron/vllm/kv_connector/` from a model port.
+Not every branch asserts these rules, so a clean startup does not prove them. D0 and D2 do.
+
+### Step 13: Speculative Decoding
+
+Skip only if Step 1j found spec unsupported (record ❌ with the rule and `rollback_path`). Read
+`references/speculative-decoding.md` §4-§7 first.
+
+1. **Draft.** Download only the head (check F5/F6 first). Copy `scripts/spec/adapt_eagle3_head.py`
+   to `test/utils/eagle3_head_adapter.py` (every real head goes through `loadable_head`) and run
+   its `--check` (F8). With no published head, also copy `scripts/spec/make_synthetic_eagle3_head.py`
+   to `test/utils/synthetic_eagle3_head.py`. For `mtp`, the draft is the checkpoint's own nextn layers.
+2. **S1 (CPU).** Aux tap and return arity vs HF on a reduced config, with the two mutations failing;
+   for MTP, the drafter vs a reference from HF parts; for recurrent state, the bitwise rollback gate.
+3. **Device tests** from the templates, next to the port's logit test: `test_spec_no_recompile.py`
+   (S2), `test_spec_target_logits.py` (S3), `test_spec_acceptance.py` (S4, `NEAR_TIE_ULPS` 2 dense /
+   8 MoE, `MIN_ACCEPTANCE_LENGTH` per §5), and `examples/vllm_neuron/models/MODEL_NAME/spec/run_spec_server.sh`
+   from `templates/run_spec_server.sh.template` (keep its fixed flags). Suffix the files per method
+   when both apply.
+4. **Run S2, S3, S4** (S5 optional) per §5. S3 reuses the Step 10 reference, so its sigma compares
+   directly; as in Step 10, report a sigma failure and continue. An S4 mismatch that is not a near-tie,
+   or acceptance ≈ 1.0 with a real head, is a port bug: triage with §6.
+5. Record method, draft, k, acceptance length, the identity line and sigma in `results/results.md`
+   and the README table. A synthetic head is `target-side ready`, never ✅.
+
 ---
 
 ## Completion
@@ -947,6 +1116,9 @@ Phase B: Code Gen     ✓ (N files, M lines)
 Phase C: Validation   ✓/✗
   Step 10 Logit validation:   <ran / sigma summary>       [REQUIRED]
   Step 11 Equivalence:        <ran: EQUIVALENCE_REPORT.md path / blocked+reason / infeasible+reason>   [REQUIRED — a port with this blank is INCOMPLETE]
+DI:                   colocated ✓/✗/N/A  multi-node ✓/✗/not run (nodes: (P+D)×N, transfers: K)  backend: neuron_native
+                      framework patches: none | <patch> (port CI re-run ✓/✗)   (or ❌ unsupported: <reason>)
+  Step 13 Spec decode:        <method, draft, k: S2 ✓/✗  S3 ✓/✗ (σ)  S4 identity line, acceptance length | ❌ unsupported: rule>
 
 Files created:
   vllm_neuron/model/MODEL_NAME/config.py
@@ -957,5 +1129,12 @@ Files created:
   vllm_neuron/model/registry.py (modified)
   examples/vllm_neuron/models/MODEL_NAME/run.py
   examples/vllm_neuron/models/MODEL_NAME/results/results.md
-  test/vllm_neuron/model/MODEL_NAME/bf16/e2e/test_logits.py
+  <test dir>/e2e/test_logits_di.py                         (supported models only)
+  <test dir>/performance/test_di_throughput.py             (supported models only, optional)
+  examples/vllm_neuron/models/MODEL_NAME/di/run_di_server.sh   (supported models only)
+  examples/vllm_neuron/models/MODEL_NAME/di/run_di_proxy.sh    (supported models only)
+  ci/test-manifest-di.yaml (modified)                      (supported models only)
+  <test dir>/test_spec_{no_recompile,target_logits,acceptance}.py   (spec-supported models)
+  test/utils/eagle3_head_adapter.py, test/utils/synthetic_eagle3_head.py (as needed)
+  examples/vllm_neuron/models/MODEL_NAME/spec/run_spec_server.sh     (spec-supported models)
 ```

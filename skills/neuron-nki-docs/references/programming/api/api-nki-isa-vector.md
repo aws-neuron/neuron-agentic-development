@@ -36,11 +36,22 @@ SBUF tensor at different offsets.
 Vector Engine performs the statistics aggregation in float32 precision.
 The engine automatically casts the input `data` to float32 before performing computation.
 The float32 computation results are cast to `dst.dtype` at no additional performance cost.
-See nki-type-casting for more information about type casting behavior.
+See [Type Casting](nki.api.shared.md#type-casting) for more information about type casting behavior.
 
 `data` can have at most four free dimensions (maximum rank 5), while `dst`
 can have at most two free dimensions (maximum rank 3). These ranks include the
 partition dimension.
+
+**Dynamic access patterns.**
+
+`data` and `dst` may each carry a dynamic access pattern built with
+`nki.language.NkiTensor.ap`, whose `stride` slots and runtime
+`scalar_offset` hold a `nki.isa.NkiScalar` read at runtime. `data`
+counts may be dynamic too; every `dst` count must be a Python `int`.
+The partition dimension (dim 0) of both tiles must be static. When a
+`data` count is register-bound, the multiple-of-3 element count is not
+checked at compile time; the caller must make sure the runtime count is a
+multiple of 3.
 
 - **dst** — an output tile with two elements per partition: a mean followed by a variance
 - **data** — an input tile with results of one or more bn_stats
@@ -88,11 +99,19 @@ aggregate `bn_stats` outputs from all the tiles.
 Vector Engine performs the above statistics calculation in float32 precision.
 The engine automatically casts the input `data` to float32 before performing computation.
 The float32 computation results are cast to `dst.dtype` at no additional performance cost.
-See nki-type-casting for more information about type casting behavior.
+See [Type Casting](nki.api.shared.md#type-casting) for more information about type casting behavior.
 
 `data` can have at most four free dimensions (maximum rank 5), while `dst`
 can have at most two free dimensions (maximum rank 3). These ranks include the
 partition dimension.
+
+**Dynamic access patterns.**
+
+`data` and `dst` may each carry a dynamic access pattern built with
+`nki.language.NkiTensor.ap`. On both tiles, only the `stride` slots
+and a runtime `scalar_offset` may hold a `nki.isa.NkiScalar`; every
+`count` must be a Python `int`. The partition dimension (dim 0) of both
+tiles must be static.
 
 - **dst** — an output tile with 6-element statistics per partition
 - **data** — the input tile (up to 512 elements per partition)

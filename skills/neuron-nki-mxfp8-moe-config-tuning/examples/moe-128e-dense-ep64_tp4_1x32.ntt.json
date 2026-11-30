@@ -1,0 +1,165 @@
+{
+ "backward": {
+  "phase1_block_configs": {
+   "1024": {
+    "TILES_IN_BLOCK_K": 2,
+    "TILES_IN_BLOCK_M": 1,
+    "TILES_IN_BLOCK_N": 2,
+    "TILES_IN_LOAD_M": 1,
+    "TILES_IN_LOAD_N": 2,
+    "enable_scale_packing": true,
+    "tile_k": 512,
+    "tile_n": 512
+   },
+   "2048": {
+    "TILES_IN_BLOCK_K": 2,
+    "TILES_IN_BLOCK_M": 4,
+    "TILES_IN_BLOCK_N": 2,
+    "TILES_IN_LOAD_M": 4,
+    "TILES_IN_LOAD_N": 2,
+    "enable_scale_packing": true,
+    "tile_k": 512,
+    "tile_n": 512
+   },
+   "4096": {
+    "TILES_IN_BLOCK_K": 2,
+    "TILES_IN_BLOCK_M": 16,
+    "TILES_IN_BLOCK_N": 2,
+    "TILES_IN_LOAD_M": 1,
+    "TILES_IN_LOAD_N": 2,
+    "tile_k": 512,
+    "tile_m": 128,
+    "tile_n": 512
+   }
+  },
+  "phase2_block_configs": {
+   "1024": {
+    "TILES_IN_BLOCK_K": 3,
+    "TILES_IN_BLOCK_M": 4,
+    "TILES_IN_BLOCK_N": 4,
+    "TILES_IN_LOAD_M": 4,
+    "TILES_IN_LOAD_N": 2,
+    "enable_scale_packing": true,
+    "tile_k": 512,
+    "tile_m": 128,
+    "tile_n": 512
+   },
+   "2048": {
+    "TILES_IN_BLOCK_K": 3,
+    "TILES_IN_BLOCK_M": 8,
+    "TILES_IN_BLOCK_N": 4,
+    "TILES_IN_LOAD_M": 8,
+    "TILES_IN_LOAD_N": 2,
+    "enable_scale_packing": true,
+    "tile_k": 512,
+    "tile_m": 128,
+    "tile_n": 512
+   },
+   "4096": {
+    "TILES_IN_BLOCK_K": 3,
+    "TILES_IN_BLOCK_M": 8,
+    "TILES_IN_BLOCK_N": 4,
+    "TILES_IN_LOAD_M": 8,
+    "TILES_IN_LOAD_N": 2,
+    "tile_k": 512,
+    "tile_m": 128,
+    "tile_n": 512
+   }
+  },
+  "phase3_block_configs": {
+   "1024": {
+    "TILES_IN_BLOCK_K": 1,
+    "TILES_IN_BLOCK_M": 4,
+    "TILES_IN_BLOCK_N": 2,
+    "TILES_IN_LOAD_M": 4,
+    "TILES_IN_LOAD_N": 2,
+    "tile_n": 512
+   },
+   "2048": {
+    "TILES_IN_BLOCK_K": 4,
+    "TILES_IN_BLOCK_M": 16,
+    "TILES_IN_BLOCK_N": 2,
+    "TILES_IN_LOAD_M": 8,
+    "TILES_IN_LOAD_N": 2,
+    "tile_n": 512
+   },
+   "4096": {
+    "TILES_IN_BLOCK_K": 4,
+    "TILES_IN_BLOCK_M": 16,
+    "TILES_IN_BLOCK_N": 2,
+    "TILES_IN_LOAD_M": 8,
+    "TILES_IN_LOAD_N": 2,
+    "tile_n": 512
+   }
+  },
+  "phase3_transpose_mode": "dma",
+  "phase4_block_configs": {
+   "1024": {
+    "TILES_IN_BLOCK_K": 1,
+    "TILES_IN_BLOCK_M": 8,
+    "TILES_IN_BLOCK_N": 2,
+    "TILES_IN_LOAD_M": 8,
+    "TILES_IN_LOAD_N": 2,
+    "tile_n": 512
+   },
+   "2048": {
+    "TILES_IN_BLOCK_K": 4,
+    "TILES_IN_BLOCK_M": 4,
+    "TILES_IN_BLOCK_N": 2,
+    "TILES_IN_LOAD_M": 4,
+    "TILES_IN_LOAD_N": 2,
+    "tile_n": 512
+   },
+   "4096": {
+    "TILES_IN_BLOCK_K": 4,
+    "TILES_IN_BLOCK_M": 4,
+    "TILES_IN_BLOCK_N": 4,
+    "TILES_IN_LOAD_M": 4,
+    "TILES_IN_LOAD_N": 2,
+    "strided_copy_swizzle_1x32_ratio": 1.0,
+    "tile_k": 512,
+    "tile_m": 128,
+    "tile_n": 512
+   }
+  }
+ },
+ "forward": {
+  "down_block_configs": {
+   "4096": {
+    "TILES_IN_BLOCK_K": 3,
+    "TILES_IN_BLOCK_M": 16,
+    "TILES_IN_BLOCK_N": 4,
+    "TILES_IN_LOAD_M": 8,
+    "TILES_IN_LOAD_N": 2,
+    "tile_n": 512
+   }
+  },
+  "gate_up_block_configs": {
+   "1024": {
+    "TILES_IN_BLOCK_K": 2,
+    "TILES_IN_BLOCK_M": 8,
+    "TILES_IN_BLOCK_N": 3,
+    "TILES_IN_LOAD_M": 1,
+    "TILES_IN_LOAD_N": 1,
+    "tile_k": 512,
+    "tile_m": 128,
+    "tile_n": 512
+   },
+   "2048": {
+    "TILES_IN_BLOCK_K": 3,
+    "TILES_IN_BLOCK_M": 16,
+    "TILES_IN_BLOCK_N": 2,
+    "spill_reload": false,
+    "tile_n": 512
+   },
+   "4096": {
+    "TILES_IN_BLOCK_K": 2,
+    "TILES_IN_BLOCK_M": 8,
+    "TILES_IN_BLOCK_N": 3,
+    "TILES_IN_LOAD_M": 8,
+    "TILES_IN_LOAD_N": 1,
+    "tile_n": 512
+   }
+  }
+ }
+}

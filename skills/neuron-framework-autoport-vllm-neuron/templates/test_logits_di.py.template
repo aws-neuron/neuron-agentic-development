@@ -1,0 +1,573 @@
+# SPDX-License-Identifier: Apache-2.0
+# Created by Neuron Agentic Development (NAD)
+"""Disaggregated Inference (DI) logit validation for {{MODEL_TITLE}}.
+
+xPyD with one TP per role: prefill engines (kv_producer) and decode engines
+(kv_consumer), KV over NIXL (LIBFABRIC). One test body covers both flavors:
+
+  Colocated (single node):  mpirun -n P+D on one trn2. Engines pack the node's
+                            cores in order, prefill first, then decode.
+  Multi-node:               one MPI rank per node, from any launcher that
+                            puts the nodes in one COMM_WORLD (mpirun
+                            --hostfile, srun --mpi=pmix, MPIJob, mpiexec).
+                            Peers are found by an MPI allgather of each
+                            node's address. Every engine starts at core 0 of
+                            its node.
+                            An engine may span NODES_PER_ENGINE nodes: its
+                            first node runs the API server, the others run
+                            `vllm serve --headless` workers of the same engine.
+                            Node order: the prefill engines' nodes, then the
+                            decode engines' nodes, so nodeCount is
+                            (P + D) * NODES_PER_ENGINE.
+
+The decode engine loads the KV for every prompt token except the last one and
+computes the last prompt token itself. The logits are read from the decode
+server's debug-logits dump. That dump is in /dev/shm of the decode API node, so
+decode-0's API node computes the reference, runs the proxy and runs the check.
+Every other node watches it until it stops. The reference, prompts and
+tolerances are the ones the port's own logit test uses (the reference hook
+below), so the two results compare directly.
+
+How to run:
+    # colocated 1P1D
+    FI_EFA_ENABLE_SHM_TRANSFER=0 mpirun -n 2 -x FI_EFA_ENABLE_SHM_TRANSFER \
+        pytest {{TEST_PATH}}::test_di_1p1d_logit_validation -k tp{{DEFAULT_TP}} -v   # + --allow-run-as-root as root
+    # multi-node 1P1D: (1 + 1) * NODES_PER_ENGINE nodes, one MPI rank per node,
+    # e.g. mpirun -N 1 --hostfile <hosts> -x PATH -x VLLM_NEURON_BACKEND ... (or srun -N 2 --ntasks-per-node=1 --mpi=pmix)
+    <launcher> pytest {{TEST_PATH}}::test_di_multi_node_1p1d_logit_validation -k tp{{DEFAULT_TP}} -v
+"""
+
+import contextlib
+import os
+import re
+import signal
+import subprocess
+import time
+
+import pytest
+import requests
+from transformers import AutoConfig, AutoTokenizer
+
+from test.utils.network import get_current_ip, wait_for_server_health
+from test.utils.process import start_proxy_server
+from test.utils.simple_server import get_log_dir, start_server
+from test.vllm_neuron.utils.di_utils import (
+    create_di_debug_logits_generate_fn,
+    detect_di_role,
+)
+# Reference hook imports (see the reference hook below).
+from test.vllm_neuron.utils.logit_test_utils import (
+    get_goldens_with_cache,
+    get_model_checkpoint,
+)
+from test.vllm_neuron.utils.test_prompts import PROMPTS_2
+from vllm_neuron.accuracy.logit_validation import multi_prompt_logit_validation
+
+MODEL_ID = "{{HF_MODEL_ID}}"
+
+# The sanity shape of the port's logit test. The prompt plus 16 output tokens
+# fits in one bucket.
+SEQ_LEN = {{SEQ_LEN}}
+MAX_NUM_SEQS = 1
+OUTPUT_LENGTH = 16
+
+# All engines cold-compile at once on a colocated node.
+SERVER_START_TIMEOUT = {{SERVER_START_TIMEOUT}}
+
+# Nodes per engine in the multi-node test. 1 when one node holds an engine's TP.
+# With N > 1, every engine spans N nodes and serves TP / N ranks on each.
+NODES_PER_ENGINE = {{NODES_PER_ENGINE}}
+
+# NeuronNixlConnector registers the Neuron K/V slabs. Not every branch rewrites
+# a plain "NixlConnector" to it, so name it explicitly.
+KV_CONNECTOR = "NeuronNixlConnector"
+
+# ---------------------------------------------------------------------------
+# Reference hook: the port's own checkpoint, reference, prompts and tolerances.
+# Default: get_model_checkpoint, get_goldens_with_cache, PROMPTS_2, the tol map.
+# Use whatever produces the COLOCATED test's reference, so DI compares against
+# the same golden: a run_logit_test_flow port uses
+# logit_test_flow._get_reference_logits, not get_goldens_with_cache.
+# A port with its own logit helper or HF reference replaces these three with
+# what that test uses; a large port may compute its reference in the background
+# and serve it to the checker over a store or HTTP (DI reference, section 7).
+# Never copy a tol map from a helper the port does not use (None if it has none).
+DI_TOL_MAP = {{DI_TOL_MAP}}
+
+
+def _model_checkpoint() -> str:
+    """Return the checkpoint path every node serves."""
+    return get_model_checkpoint(MODEL_ID)
+
+
+def _reference(model_checkpoint: str, model_config, tokenizer) -> dict:
+    """Return the reference: ``input_ids``, ``dtype_logits`` and ``fp32_logits``."""
+    return get_goldens_with_cache(
+        MODEL_ID,
+        model_checkpoint,
+        model_config,
+        tokenizer,
+        PROMPTS_2,
+        output_length=OUTPUT_LENGTH,
+    )
+
+
+# End of the reference hook.
+# ---------------------------------------------------------------------------
+
+# Distinct per role, so the proxy (on the decode-0 API node) never collides
+# with an engine that serves on the same node.
+PREFILL_BASE_PORT = 8100
+DECODE_BASE_PORT = 8200
+PROXY_PORT = 8000
+SIDE_CHANNEL_BASE_PORT = 5559
+# torch.distributed port of an engine that spans nodes, on its first node.
+# Check it against the port's own helper ports (status boards, TCPStores).
+ENGINE_MASTER_BASE_PORT = 29650
+TRN2_LOGICAL_CORES = 64
+# The decode server logs this vLLM KV-connector metric line once per 10 s stats
+# interval. A count of zero means decode recomputed the prompt locally, and the
+# logits alone cannot tell. Decode-0 polls for it before it stops its server.
+_TRANSFER_RE = re.compile(r"Num successful transfers=(\d+)")
+TRANSFER_LOG_TIMEOUT_S = 60
+# A watcher whose local engine part exits waits this long for the checker to
+# go down too. If it does, the exit was the planned shutdown, not a failure.
+PLANNED_STOP_GRACE_S = 120
+
+pytestmark = [pytest.mark.full_model_test, pytest.mark.{{PYTEST_MARKER}}]
+
+
+@pytest.fixture(
+    scope="module",
+    params=[
+        # Every entry must satisfy (P + D) * TP <= 64 for the colocated tests.
+        {{TP_PARAMS}}
+    ],
+)
+def tp_size(request):
+    return request.param
+
+
+# Every variable the test sets. The tree's module-scoped _env_leak_detector
+# fails the module if one of them is not restored; add any a hook sets.
+_DI_ENV_KEYS = (
+    "NEURON_VISIBLE_DEVICES",
+    "VLLM_NIXL_SIDE_CHANNEL_PORT",
+    "VLLM_NIXL_SIDE_CHANNEL_HOST",
+    "NIXL_LOG_LEVEL",
+    "MASTER_ADDR",
+    "MASTER_PORT",
+    "NEURON_RT_ROOT_COMM_ID",
+    "VLLM_CACHE_ROOT",
+    "FI_EFA_ENABLE_SHM_TRANSFER",
+)
+
+
+@pytest.fixture(scope="function")
+def di_env_cleanup():
+    """Restore the DI environment variables to their values before the test.
+
+    Restoring rather than popping keeps the tree's env-leak check quiet when a
+    variable was already set by the caller.
+    """
+    saved = {k: os.environ.get(k) for k in _DI_ENV_KEYS}
+    yield
+    for key, value in saved.items():
+        if value is None:
+            os.environ.pop(key, None)
+        else:
+            os.environ[key] = value
+
+
+def _start_di_server(
+    *,
+    role: str,
+    role_index: int,
+    engine_rank: int,
+    nodes_per_engine: int,
+    num_prefill: int,
+    tp_size: int,
+    colocated: bool,
+    model_checkpoint: str,
+    engine_ips: list,
+    prefill_ips: list,
+    decode_ips: list,
+    log_file: str,
+):
+    """Start this node's part of one prefill or decode engine.
+
+    Engine ``i`` in global order (prefill first, then decode) uses side-channel
+    port ``5559 + i*100`` on every node it spans. When colocated it uses cores
+    ``[i*TP, (i+1)*TP)``; on its own nodes it uses cores ``[0, TP/N)`` of each.
+    ``engine_rank`` 0 starts the API server and returns a ``ServerHandle``. The
+    other nodes of the engine start headless workers and return the process.
+    """
+    is_prefill = role == "prefill"
+    global_index = role_index if is_prefill else num_prefill + role_index
+    local_ranks = tp_size // nodes_per_engine
+    start_core = global_index * tp_size if colocated else 0
+    my_cores = list(range(start_core, start_core + local_ranks))
+    my_port = (PREFILL_BASE_PORT if is_prefill else DECODE_BASE_PORT) + role_index
+    side_channel_port = SIDE_CHANNEL_BASE_PORT + global_index * 100
+    kv_role = "kv_producer" if is_prefill else "kv_consumer"
+    # Deterministic and shared by every node of the engine: the head serves
+    # the handshake metadata of all ranks under this id.
+    engine_id = f"{role}-{role_index}-{engine_ips[0]}"
+
+    prefill_ips_json = ", ".join(f'"{ip}"' for ip in prefill_ips)
+    decode_ips_json = ", ".join(f'"{ip}"' for ip in decode_ips)
+
+    os.environ["NEURON_VISIBLE_DEVICES"] = ",".join(str(c) for c in my_cores)
+    os.environ["VLLM_NIXL_SIDE_CHANNEL_PORT"] = str(side_channel_port)
+    # A private, node-local compile cache per engine (reference §3).
+    os.environ["VLLM_CACHE_ROOT"] = os.path.join(
+        "/tmp",
+        os.environ.get("USER", "root"),
+        f"vllm_cache_{MODEL_ID.split('/')[-1]}_{role}_{role_index}_{engine_rank}",
+    )
+    engine_args = ""
+    if nodes_per_engine > 1:
+        # The engine takes its cross-node topology from these flags. The Neuron
+        # worker builds its collective root from MASTER_ADDR, so that must be
+        # this engine's first node, never a job-wide node 0.
+        os.environ["MASTER_ADDR"] = engine_ips[0]
+        for name in ("MASTER_PORT", "NEURON_RT_ROOT_COMM_ID"):
+            os.environ.pop(name, None)
+        engine_args = (
+            f" --nnodes {nodes_per_engine} --node-rank {engine_rank}"
+            f" --master-addr {engine_ips[0]}"
+            f" --master-port {ENGINE_MASTER_BASE_PORT + global_index}"
+        )
+        if engine_rank > 0:
+            engine_args += " --headless"
+    print(
+        f"[{role}-{role_index} node {engine_rank}] Cores: {my_cores}, "
+        f"Port: {my_port}, Side channel: {side_channel_port}, "
+        f"engine_id: {engine_id}"
+    )
+
+    cmd = f"""
+        vllm serve {model_checkpoint}
+            --dtype bfloat16
+            --tensor-parallel-size {tp_size}{engine_args}
+            --max-model-len {SEQ_LEN}
+            --max-num-batched-tokens {SEQ_LEN}
+            --max-num-seqs {MAX_NUM_SEQS}
+            --return-tokens-as-token-ids
+            --no-enable-prefix-caching
+            --no-async-scheduling{{EXTRA_SERVE_ARGS}}
+            --port {my_port}
+            --kv-transfer-config '{{
+                "kv_connector": "{KV_CONNECTOR}",
+                "kv_role": "{kv_role}",
+                "kv_buffer_device": "cuda",
+                "engine_id": "{engine_id}",
+                "kv_connector_extra_config": {{
+                    "backends": ["LIBFABRIC"],
+                    "kv_lease_duration": 180,
+                    "prefill_ips": [{prefill_ips_json}],
+                    "decode_ips": [{decode_ips_json}]
+                }}
+            }}'
+            --additional-config '{{
+                "neuron_config": {{
+                    "quantization": "bf16",
+                    "on_device_sampling_config": {{"all_greedy": true}},
+                    "num_batched_tokens_buckets": [{SEQ_LEN}],
+                    "num_seqs_buckets": [{MAX_NUM_SEQS}]
+                }}
+            }}'
+        """
+    if engine_rank > 0:
+        # Headless workers serve no HTTP endpoint, so start_server cannot
+        # health-check them. Every node of the engine uses the same flags.
+        log_fd = open(log_file, "a")
+        return subprocess.Popen(
+            " ".join(cmd.split()),
+            shell=True,
+            stdout=log_fd,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
+    return start_server(
+        cmd,
+        timeout=SERVER_START_TIMEOUT,
+        log_file=log_file,
+        # Only decode dumps logits: it computes every logit the validation reads.
+        debug_logits=not is_prefill,
+    )
+
+
+def _discover_nodes(num_prefill_nodes: int, num_decode_nodes: int):
+    """Return ``(role, rank, prefill_ips, decode_ips)`` for one MPI rank per node.
+
+    Works under any launcher that starts the ranks in one MPI ``COMM_WORLD``
+    (``mpirun --hostfile``, ``srun --mpi=pmix``, an MPIJob, ``mpiexec`` on
+    PBS/LSF): every rank allgathers its own address, so no hostname convention
+    is needed. Ranks ``0 .. num_prefill_nodes-1`` are prefill, the rest decode.
+    ``DI_NODE_IP`` overrides the address a node reports (hosts with several
+    interfaces). With a world of size 1 (one singleton per pod) it falls back
+    to the tree's ``detect_di_role``, which resolves MPIJob pod hostnames.
+    Colocated runs (``mpirun -n P+D`` on one node) gather the same address
+    P+D times.
+    """
+    from mpi4py import MPI
+
+    comm = MPI.COMM_WORLD
+    world = num_prefill_nodes + num_decode_nodes
+    if comm.Get_size() == 1:
+        return detect_di_role(
+            num_prefill_nodes=num_prefill_nodes, num_decode_nodes=num_decode_nodes
+        )
+    assert comm.Get_size() == world, (
+        f"MPI world size {comm.Get_size()} != {world} (prefill + decode nodes): "
+        "start exactly one rank per node"
+    )
+    rank = comm.Get_rank()
+    ips = comm.allgather(os.environ.get("DI_NODE_IP") or get_current_ip())
+    role = "prefill" if rank < num_prefill_nodes else "decode"
+    return role, rank, ips[:num_prefill_nodes], ips[num_prefill_nodes:]
+
+
+def _local_alive(server) -> bool:
+    """Report whether this node's engine part is still running."""
+    proc = server if isinstance(server, subprocess.Popen) else server._proc
+    return proc.poll() is None
+
+
+def _exited_within(proc: subprocess.Popen, timeout_s: float) -> bool:
+    """Wait up to ``timeout_s`` for ``proc`` to exit and report whether it did."""
+    deadline = time.monotonic() + timeout_s
+    while proc.poll() is None and time.monotonic() < deadline:
+        time.sleep(1)
+    return proc.poll() is not None
+
+
+def _signal_group(proc: subprocess.Popen, sig: int) -> None:
+    # The group can exit between the poll and the signal; that is the goal.
+    with contextlib.suppress(ProcessLookupError):
+        os.killpg(proc.pid, sig)
+
+
+def _stop(server) -> None:
+    if not isinstance(server, subprocess.Popen):
+        server.stop()
+        return
+    if server.poll() is not None:
+        return
+    _signal_group(server, signal.SIGTERM)
+    if not _exited_within(server, 60):
+        _signal_group(server, signal.SIGKILL)
+        server.wait(timeout=30)
+
+
+def _stop_proxy(proxy_proc) -> None:
+    proxy_proc.terminate()
+    proxy_proc.wait(timeout=10)
+
+
+def _healthy(ip: str, port: int) -> bool:
+    # A server that is down refuses or times out: that is the "not healthy"
+    # answer. Any other error surfaces.
+    with contextlib.suppress(requests.ConnectionError, requests.Timeout):
+        return requests.get(f"http://{ip}:{port}/health", timeout=5).ok
+    return False
+
+
+def _watch_checker(ip: str, port: int, server) -> None:
+    """Keep this node's engine part up until the checker's server stops.
+
+    The checker stops its server on purpose when it is done, and the headless
+    workers of its engine exit with it. A local exit is a failure only if the
+    checker is still serving ``PLANNED_STOP_GRACE_S`` later. The checker's own
+    pytest result is the verdict of the run.
+    """
+    wait_for_server_health(ip, port, timeout=SERVER_START_TIMEOUT)
+    misses = 0
+    while misses < 6:
+        if not _local_alive(server):
+            deadline = time.monotonic() + PLANNED_STOP_GRACE_S
+            while time.monotonic() < deadline:
+                if not _healthy(ip, port):
+                    return
+                time.sleep(5)
+            pytest.fail(
+                f"this node's engine part exited while the checker {ip}:{port} "
+                "was still serving; read this node's server log"
+            )
+        misses = 0 if _healthy(ip, port) else misses + 1
+        time.sleep(5)
+
+
+def _wait_for_kv_transfers(log_file: str) -> int:
+    """Return the largest successful-transfer count the decode log reports.
+
+    Polls until a positive count appears or TRANSFER_LOG_TIMEOUT_S passes.
+    """
+    deadline = time.monotonic() + TRANSFER_LOG_TIMEOUT_S
+    while True:
+        with open(log_file, errors="replace") as f:
+            counts = [int(n) for n in _TRANSFER_RE.findall(f.read())]
+        if (counts and max(counts) > 0) or time.monotonic() > deadline:
+            return max(counts, default=0)
+        time.sleep(2)
+
+
+def _run_di_logit_validation(
+    num_prefill: int, num_decode: int, tp_size: int, request, *, multi_node: bool
+):
+    """Decode-0 orchestrates the run. Every other node watches it until it stops.
+
+    - Every node starts its part of its engine.
+    - Decode-0's API node waits for every other API server, starts the proxy,
+      and runs the multi-prompt logit validation against its own debug logits.
+      It then polls its log for the KV-transfer metric line.
+    - The other nodes watch decode-0 until it goes down.
+    """
+    from mpi4py import MPI
+
+    # Device rungs count only on the native route (reference §4 backend preflight).
+    # DI_ALLOW_XLA_SMOKE=1 permits an XLA-route smoke run, which is reported as not counted.
+    assert os.environ.get("VLLM_NEURON_BACKEND") == "neuron_native" or os.environ.get(
+        "DI_ALLOW_XLA_SMOKE"
+    ) == "1", (
+        f"VLLM_NEURON_BACKEND={os.environ.get('VLLM_NEURON_BACKEND')!r}: DI rungs must run on "
+        "neuron_native (export it, and forward it with mpirun -x)"
+    )
+    os.environ.setdefault("NIXL_LOG_LEVEL", "INFO")
+    os.environ.setdefault("VLLM_NIXL_SIDE_CHANNEL_HOST", "0.0.0.0")
+
+    model_checkpoint = _model_checkpoint()
+    model_config = AutoConfig.from_pretrained(model_checkpoint)
+    tokenizer = AutoTokenizer.from_pretrained(model_checkpoint)
+    if tokenizer.pad_token is None:
+        tokenizer.pad_token = tokenizer.eos_token
+
+    npe = NODES_PER_ENGINE if multi_node else 1
+    role, rank, prefill_nodes, decode_nodes = _discover_nodes(
+        num_prefill_nodes=num_prefill * npe, num_decode_nodes=num_decode * npe
+    )
+    first_decode = num_prefill * npe
+    node_index = rank if role == "prefill" else rank - first_decode
+    role_index, engine_rank = divmod(node_index, npe)
+    nodes = prefill_nodes if role == "prefill" else decode_nodes
+    engine_ips = nodes[role_index * npe : (role_index + 1) * npe]
+    # The API (head) node of every engine. The proxy and the connector use these.
+    prefill_ips = prefill_nodes[::npe]
+    decode_ips = decode_nodes[::npe]
+    colocated = len(set(prefill_nodes + decode_nodes)) == 1
+    # A launcher that does not put the nodes in one COMM_WORLD (and is not an
+    # MPIJob) discovers only the local address, which would silently run a
+    # colocated topology.
+    assert colocated != multi_node, (
+        f"expected multi_node={multi_node}, discovered ips "
+        f"{prefill_nodes + decode_nodes}"
+    )
+    if colocated:
+        assert (num_prefill + num_decode) * tp_size <= TRN2_LOGICAL_CORES, (
+            f"{num_prefill}P{num_decode}D at TP{tp_size} does not fit on one node"
+        )
+        # Same-node peers would go through libfabric's SHM provider, which cannot
+        # copy Neuron device memory and silently returns zeros (reference §3).
+        os.environ["FI_EFA_ENABLE_SHM_TRANSFER"] = "0"
+    prefill_ports = [PREFILL_BASE_PORT + i for i in range(num_prefill)]
+    decode_ports = [DECODE_BASE_PORT + i for i in range(num_decode)]
+    # The decode server's debug logits stay on its node: decode-0 checks.
+    checker = role == "decode" and role_index == 0 and engine_rank == 0
+    print(
+        f"[Rank {rank}] {role}[{role_index}] node {engine_rank}/{npe} TP={tp_size} "
+        f"colocated={colocated} checker={checker} "
+        f"prefill_ips={prefill_ips} decode_ips={decode_ips}"
+    )
+
+    log_file = (
+        f"{get_log_dir()}/vllm_server_{request.node.name}_"
+        f"{role}-{role_index}-node{engine_rank}.txt"
+    )
+    with contextlib.ExitStack() as cleanup:
+        # Runs last, also on failure: every rank must release its cores before
+        # the next test starts.
+        cleanup.callback(MPI.COMM_WORLD.Barrier)
+        server = _start_di_server(
+            role=role,
+            role_index=role_index,
+            engine_rank=engine_rank,
+            nodes_per_engine=npe,
+            num_prefill=num_prefill,
+            tp_size=tp_size,
+            colocated=colocated,
+            model_checkpoint=model_checkpoint,
+            engine_ips=engine_ips,
+            prefill_ips=prefill_ips,
+            decode_ips=decode_ips,
+            log_file=log_file,
+        )
+        cleanup.callback(_stop, server)
+        print(f"[Rank {rank}] Server started")
+
+        if not checker:
+            _watch_checker(decode_ips[0], decode_ports[0], server)
+            return
+
+        peers = list(zip(prefill_ips, prefill_ports))
+        peers += list(zip(decode_ips[1:], decode_ports[1:]))
+        for peer_ip, peer_port in peers:
+            wait_for_server_health(peer_ip, peer_port, timeout=SERVER_START_TIMEOUT)
+
+        cached_goldens = _reference(model_checkpoint, model_config, tokenizer)
+
+        proxy_proc = start_proxy_server(
+            prefill_ports=prefill_ports,
+            decode_ports=decode_ports,
+            proxy_port=PROXY_PORT,
+            prefill_ips=prefill_ips,
+            decode_ips=decode_ips,
+            log_file=f"{get_log_dir()}/vllm_server_proxy_{request.node.name}.txt",
+        )
+        cleanup.callback(_stop_proxy, proxy_proc)
+        time.sleep(5)
+
+        generate_fn = create_di_debug_logits_generate_fn(
+            proxy_port=PROXY_PORT,
+            model_checkpoint=model_checkpoint,
+            tokenizer=tokenizer,
+            output_length=OUTPUT_LENGTH,
+            decode_server_port=decode_ports[0],
+        )
+        prompts_input_ids = [
+            [list(ids) for ids in prompt] for prompt in cached_goldens["input_ids"]
+        ]
+        result = multi_prompt_logit_validation(
+            prompts_input_ids=prompts_input_ids,
+            generate_fn=generate_fn,
+            prompts_expected_logits=cached_goldens["dtype_logits"],
+            prompts_baseline_logits=cached_goldens["fp32_logits"],
+            colorize=True,
+            replicate_to_batch_size=MAX_NUM_SEQS,
+            tol_map=DI_TOL_MAP,
+        )
+        transfers = _wait_for_kv_transfers(log_file)
+        print(f"[Rank {rank}] successful KV transfers: {transfers}")
+        assert result.passed, "DI logit validation failed"
+        assert transfers > 0, (
+            f"decode server log {log_file} shows no successful NIXL KV "
+            "transfer; the logits may come from a local prefill"
+        )
+
+
+@pytest.mark.di_test
+@pytest.mark.di_1p1d
+@pytest.mark.bs1
+@pytest.mark.timeout(14400)
+def test_di_1p1d_logit_validation(tp_size, request, di_env_cleanup):
+    """Colocated 1P1D: prefill and decode on one node. Run with mpirun -n 2."""
+    _run_di_logit_validation(1, 1, tp_size, request, multi_node=False)
+
+
+@pytest.mark.di_test
+@pytest.mark.di_1p1d
+@pytest.mark.bs1
+@pytest.mark.timeout(14400)
+def test_di_multi_node_1p1d_logit_validation(tp_size, request, di_env_cleanup):
+    """Multi-node 1P1D: 2 * NODES_PER_ENGINE nodes, one MPI rank per node."""
+    _run_di_logit_validation(1, 1, tp_size, request, multi_node=True)

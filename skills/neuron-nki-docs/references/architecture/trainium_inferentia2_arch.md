@@ -544,8 +544,8 @@ depends on multiple elements from input tensor(s), such as vector reduction and 
 VectorE consists of 128 parallel vector lanes, each of which can stream data from a SBUF/PSUM partition, perform mathematical
 operations, and write data back to each SBUF/PSUM partition in a deeply pipelined fashion.
 
-**Data Types.** VectorE supports all NKI data types (details see [supported data types in NKI](../programming/api/nki.api.shared.md#nki-dtype))
-in both input and output tiles. [Arithmetic operations](../programming/api/nki.api.shared.md#nki-aluop)
+**Data Types.** VectorE supports all NKI data types (details see [supported data types in NKI](../programming/api/nki.api.shared.md#supported-data-types))
+in both input and output tiles. [Arithmetic operations](../programming/api/nki.api.shared.md#supported-math-operators-for-nki-isa)
 are performed in FP32, with automatic zero-overhead input and output casting to and from FP32. Refer to `nki.isa` API
 reference manual for any instruction-specific data type requirements.
 
@@ -679,13 +679,13 @@ a detailed instruction execution trace on device using [neuron-profiler](../opti
 
 Scalar Engine (ScalarE) is specially designed to accelerate scalar operations where every element in the output tensor only
 depends on one element of the input tensor. In addition, ScalarE provides hardware acceleration to evaluate non-linear functions
-such as Gelu and Sqrt. The currently supported set of non-linear functions is listed in [here](../programming/api/nki.api.shared.md#nki-act-func).
+such as Gelu and Sqrt. The currently supported set of non-linear functions is listed in [here](../programming/api/nki.api.shared.md#supported-activation-functions-for-nki-isa).
 It it worth noting that we can support any new non-linear functions on ScalarE as they come up in new ML model architectures
 through Neuron SDK software updates. Similar to VectorE, ScalarE consists of 128 parallel lanes, each of which can stream
 data from a SBUF/PSUM partition, perform mathematical operations, and write data back to each SBUF/PSUM partition in a deeply
 pipelined fashion.
 
-**Data Types.** ScalarE supports all NKI data types (details see [supported data types in NKI](../programming/api/nki.api.shared.md#nki-dtype))
+**Data Types.** ScalarE supports all NKI data types (details see [supported data types in NKI](../programming/api/nki.api.shared.md#supported-data-types))
 in both input and output tiles. All internal computation is performed in FP32,
 with automatic zero-overhead input and output casting to and from FP32.
 
@@ -790,7 +790,7 @@ uses a vectorized kernel implementation that Neuron engineers hand-tune for the 
 * 64x INT8/UINT8
 
 This is in contrast to ScalarE/VectorE which can only perform arithmetic operations in FP32. However, if the GpSimdE program
-chooses to, it can also access SBUF data of any [supported data types in NKI](../programming/api/nki.api.shared.md#nki-dtype)
+chooses to, it can also access SBUF data of any [supported data types in NKI](../programming/api/nki.api.shared.md#supported-data-types)
 and perform data casting to- and from-FP32 at no throughput cost similar to VectorE/ScalarE.
 
 **Layout & Tile Size.** The layout and tile size requirements of GpSimdE highly depend on semantics of the exact instruction.
@@ -1050,7 +1050,7 @@ To achieve good performance out of the DMAs, we generally aim to:
 These goals ultimately boil down to a quick optimization rule: maximize **both free (4KiB or above) and partition
 (ideally 128) dimension sizes** when moving tensors between SBUF and HBM using `nki.language.load`
 and `nki.language.store`. Refer to the
-[NKI Performance Guide](../optimization/nki_perf_guide.md) for more information
+[NKI Performance Guide](../deep-dives/nki_perf_guide.md) for more information
 on optimizing performance of data movements between HBM and SBUF.
 
 ### Accessing SBUF/PSUM tensors using compute engines

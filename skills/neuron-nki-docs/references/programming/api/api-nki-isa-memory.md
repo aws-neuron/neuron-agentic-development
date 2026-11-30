@@ -11,13 +11,13 @@ Data Movement & Memory instructions.
 
 ### nki.isa.dma_copy {#nki-isa-dma_copy}
 
-`nki.isa.dma_copy(dst, src, priority, oob_mode, dge_mode, engine, name)`
+`nki.isa.dma_copy(dst, src, priority, oob_mode, dge_mode, engine, name, dma_engines)`
 
 **Engine:** DMA Engine
 
 **Signature:**
 ```python
-isa.dma_copy(dst, src, priority=None, oob_mode=oob_mode.error, dge_mode=dge_mode.unknown, engine=engine.unknown, name=None)
+isa.dma_copy(dst, src, priority=None, oob_mode=oob_mode.error, dge_mode=dge_mode.unknown, engine=engine.unknown, name=None, dma_engines=None)
 ```
 
 Copy data from `src` to `dst` using DMA engines.
@@ -33,7 +33,8 @@ The operation copies data from the source tensor to the destination tensor: `dst
 - `nisa.dge_mode.hwdge`: Sync Engine or Scalar Engine sequencers invoke DGE hardware block to generate DMA
   descriptors as part of the `nisa.dma_copy` instruction during NEFF execution.
 
-See `Trainium2 arch guide` and `Introduction to DMA with NKI` for more discussion.
+See Descriptor Generation Engine (DGE) Reference and
+Introduction to DMA with NKI for more discussion.
 
 When either `sw_dge` or `hw_dge` mode is used, the `src` and `dst` tensors can have a dynamic start address
 which depends on a variable that cannot be resolved at compile time. When `sw_dge` is selected, `nisa.dma_copy`
@@ -54,16 +55,71 @@ for better performance:
 
 **Data types.**
 
-Both `src` and `dst` tiles can be any supported NKI data types (see [Supported Data Types](nki.api.shared.md#nki-dtype) for more information).
+Both `src` and `dst` tiles can be any supported NKI data types (see [Supported Data Types](nki.api.shared.md#supported-data-types) for more information).
 
 The DMA engines automatically handle data type conversion when `src` and `dst` have different data types.
 The conversion is performed through a two-step process: first casting from `src.dtype` to float32, then
 from float32 to `dst.dtype`.
-See nki-type-casting for more information about type casting behavior.
+See [Type Casting](nki.api.shared.md#type-casting) for more information about type casting behavior.
 
 **Tile size.**
 
 The total number of data elements in `src` must match that of `dst`.
+
+**Dynamic access patterns.**
+
+`src` and `dst` may each carry a dynamic access pattern built with
+`nki.language.NkiTensor.ap`, whose `stride` and `count` slots hold a
+`nki.isa.NkiScalar` read at runtime.
+
+The innermost (last) dimension is the exception, and both its `stride` and its
+`count` must be Python `int` values. Put the dynamic slots on the partition
+or a middle dimension.
+
+A copy with a dynamic `src` or `dst` runs on software DGE. Set
+`dge_mode` to `nki.isa.dge_mode.swdge` or leave it as
+`nki.isa.dge_mode.unknown`; `dma_copy` rejects
+`nki.isa.dge_mode.hwdge` and `nki.isa.dge_mode.none`.
+
+**Multi-row partitions.**
+
+An SBUF `src` or `dst` can be a view from
+`ap(partition_axes=...)` whose partition
+spans several leading AP rows, e.g. 4 groups of 16 partitions with a gap
+between groups. Such a copy requires:
+
+#. `dge_mode=nki.isa.dge_mode.hwdge`.
+#. The other operand in HBM or SBUF.
+#. Integer counts and steps on both operands, and no `vector_offset`.
+#. When the other operand is in HBM, the partition rows listed by descending
+   step. An SBUF to SBUF copy accepts any order, which sets the partition
+   walk order.
+#. No `scalar_offset` on an SBUF operand. Put it on the HBM operand.
+
+**Multi-row partition example** (4 groups of 16 partitions, 32 apart):
+
+```python
+import nki
+import nki.isa as nisa
+import nki.language as nl
+
+@nki.jit
+def dma_copy_partition_axes_kernel(in_tensor):
+    # in_tensor has shape (64, F). Load it into 4 groups of 16 partitions,
+    # 32 partitions apart: in_tensor[16 * i + j] -> sb[32 * i + j].
+    _, F = in_tensor.shape
+    sb = nl.ndarray((128, F), dtype=in_tensor.dtype, buffer=nl.sbuf)
+    nisa.memset(dst=sb, value=0)
+    nisa.dma_copy(
+        dst=sb.ap([[32 * F, 4], [F, 16], [1, F]], partition_axes=[0, 1]),
+        src=in_tensor.ap([[16 * F, 4], [F, 16], [1, F]]),
+        dge_mode=nisa.dge_mode.hwdge,
+    )
+    out_tensor = nl.ndarray((128, F), dtype=in_tensor.dtype, buffer=nl.shared_hbm)
+    nisa.dma_copy(dst=out_tensor, src=sb)
+    return out_tensor
+
+```
 
 **Indirect addressing (gather/scatter).**
 
@@ -162,7 +218,7 @@ def indirect_scatter_kernel(src_data, indices, output):
 - **dst** — the destination tensor to copy data into
 - **src** — the source tensor to copy data from
 - **priority** — (optional): DMA quality-of-service priority level 0-3 where lower is higher priority (NeuronCore-v4+ only)
-- **dge_mode** — (optional) specify which Descriptor Generation Engine (DGE) mode to use for DMA descriptor generation: `nki.isa.dge_mode.none` (turn off DGE) or `nki.isa.dge_mode.swdge` (software DGE) or `nki.isa.dge_mode.hwdge` (hardware DGE)  or `nki.isa.dge_mode.unknown` (by default, let compiler select the best DGE mode). Hardware based DGE is only supported for NeuronCore-v3 or newer. See [Trainium2 arch guide](../../architecture/trainium2_arch.md) for more information.
+- **dge_mode** — (optional) specify which Descriptor Generation Engine (DGE) mode to use for DMA descriptor generation: `nki.isa.dge_mode.none` (turn off DGE) or `nki.isa.dge_mode.swdge` (software DGE) or `nki.isa.dge_mode.hwdge` (hardware DGE)  or `nki.isa.dge_mode.unknown` (by default, let compiler select the best DGE mode). Hardware based DGE is only supported for NeuronCore-v3 or newer. See Descriptor Generation Engine (DGE) Reference and [Trainium2 arch guide](../../architecture/trainium2_arch.md#descriptor-generation-engine-dge) for more information.
 - **oob_mode** — (optional) Specifies how to handle out-of-bounds (oob) array indices during indirect access operations. Valid modes are:
 
     - `oob_mode.error`: (Default) Raises an error when encountering out-of-bounds indices.
@@ -172,6 +228,20 @@ def indirect_scatter_kernel(src_data, indices, output):
 
 - **engine** — (optional) the engine to use for HWDGE descriptor generation: `nki.isa.engine.sync` or `nki.isa.engine.scalar`.
                Only valid when `dge_mode=nisa.dge_mode.hwdge`. `nki.isa.engine.unknown` by default.
+- **dma_engines** — (optional) nonzero 16-bit bitmask
+                     selecting which NeuronCore-local DMA engines are
+                     eligible for this operation. Bit `i` represents DMA
+                     engine `i`. By default, all engines are eligible
+                     (no restriction). Supported with:
+
+                     - `dge_mode=nisa.dge_mode.swdge` on NeuronCore-v3 and
+                       NeuronCore-v4
+                     - `dge_mode=nisa.dge_mode.hwdge` on NeuronCore-v3
+
+                     Copies with vector indirection always use SWDGE, so
+                     they may leave `dge_mode` unset. Other copies must
+                     set `dge_mode` to one of the modes above; the
+                     default `nisa.dge_mode.unknown` is rejected.
 
 ---
 
@@ -204,6 +274,47 @@ to a Hardware DGE transpose. This has additional restrictions:
    and `(src.shape[0] * src.shape[-2]) % 16 == 0`.
 2. `src.shape[-1] <= 128`
 3. `src.dtype` is 2 bytes
+
+**Multi-row partition src**
+
+An SBUF `src` can be a view from
+`ap(partition_axes=...)`, e.g. to
+transpose a `(128, 64)` tile as 8 blocks of 16 partitions without changing
+its layout. Let `F` be the tensor's free size. The first row of its
+pattern must be `[F, n]` with `n` in `{2, 4, 8, 16}`: it selects `n`
+consecutive partitions, the rows of each block. The hwdge restrictions above
+apply with `src.shape[0] == n`. The other partition rows select which
+blocks to transpose, and may leave gaps between them. This requires
+`dge_mode=nki.isa.dge_mode.hwdge`, integer counts and steps on both
+operands, no `scalar_offset` on either operand, and no `vector_offset`
+on `src`. The `dst` does not support `ap(partition_axes=...)`.
+
+**Multi-row partition src example** (8 blocks of 16 partitions):
+
+```python
+import nki
+import nki.isa as nisa
+import nki.language as nl
+
+@nki.jit
+def dma_transpose_partition_axes_kernel(in_tensor):
+    # in_tensor has shape (128, 64), so F = 64. Transpose it as 8 blocks of
+    # 16 partitions: [64, 16] selects the 16 partitions of a block and
+    # [1024, 8] the 8 blocks. dst[c, 16 * i + j] = src[16 * i + j, c].
+    src_sb = nl.ndarray((128, 64), dtype=in_tensor.dtype, buffer=nl.sbuf)
+    nisa.dma_copy(dst=src_sb, src=in_tensor)
+    dst_sb = nl.ndarray((64, 128), dtype=in_tensor.dtype, buffer=nl.sbuf)
+    nisa.dma_transpose(
+        dst=dst_sb.ap([[128, 64], [16, 8], [1, 16]]),
+        src=src_sb.ap([[64, 16], [1024, 8], [1, 64]], partition_axes=[0, 1]),
+        axes=(2, 1, 0),
+        dge_mode=nisa.dge_mode.hwdge,
+    )
+    out_tensor = nl.ndarray((64, 128), dtype=in_tensor.dtype, buffer=nl.shared_hbm)
+    nisa.dma_copy(dst=out_tensor, src=dst_sb)
+    return out_tensor
+
+```
 
 **DMA Indirect Transpose Constraints**
 
@@ -330,7 +441,7 @@ def gather_transpose_4d_kernel(src_hbm, idx_hbm):
 - **axes** — transpose axes where the i-th axis of the transposed tile will correspond to the axes[i] of the source.
              Supported axes are `(1, 0)`, `(2, 1, 0)`, and `(3, 1, 2, 0)`.
 - **priority** — (optional): DMA quality-of-service priority level 0-3 where lower is higher priority (NeuronCore-v4+ only)
-- **dge_mode** — (optional) specify which Descriptor Generation Engine (DGE) mode to use for DMA descriptor generation: `nki.isa.dge_mode.none` (turn off DGE) or `nki.isa.dge_mode.swdge` (software DGE) or `nki.isa.dge_mode.hwdge` (hardware DGE)  or `nki.isa.dge_mode.unknown` (by default, let compiler select the best DGE mode). Hardware based DGE is only supported for NeuronCore-v3 or newer. See [Trainium2 arch guide](../../architecture/trainium2_arch.md) for more information.
+- **dge_mode** — (optional) specify which Descriptor Generation Engine (DGE) mode to use for DMA descriptor generation: `nki.isa.dge_mode.none` (turn off DGE) or `nki.isa.dge_mode.swdge` (software DGE) or `nki.isa.dge_mode.hwdge` (hardware DGE)  or `nki.isa.dge_mode.unknown` (by default, let compiler select the best DGE mode). Hardware based DGE is only supported for NeuronCore-v3 or newer. See Descriptor Generation Engine (DGE) Reference and [Trainium2 arch guide](../../architecture/trainium2_arch.md#descriptor-generation-engine-dge) for more information.
 - **oob_mode** — (optional) Specifies how to handle runtime out-of-bounds (oob) array indices during indirect access operations. Valid modes are:
 
     - `oob_mode.error`: (Default) Raises an error when encountering runtime out-of-bounds indices.
@@ -360,17 +471,22 @@ consider using nisa.nc_n_gather instead, which supports gathering more indices.
 
 During execution of the instruction, each GpSimd core reads a 16-partition slice from `index`, flattens
 all indices into a 1D array `indices_1d` (along the partition dimension first).
-By default with no `num_valid_indices` specified, each GpSimd core
-will treat all indices from its corresponding 16-partition `index` slice as valid indices.
-However, when the number of valid indices per core
-is not a multiple of 16, users can explicitly specify the valid index count per core in `num_valid_indices`.
-Note, `num_valid_indices` must not exceed the total element count in each 16-partition `index` slice
-(i.e., `num_valid_indices <= index.size / (index.shape[0] / 16)`).
+Each core consumes the first `num_valid_indices` entries of `indices_1d`.
 
 Next, each GpSimd core uses the flattened `indices_1d` indices as *partition offsets* to gather from
 the connected 16-partition slice of `src_buffer`. Optionally, this API also allows gathering of multiple
 contiguous elements starting at each index to improve gather throughput, as indicated by `num_elem_per_idx`.
 Behavior of out-of-bound index access is undefined.
+
+In the constraints below, `index_free_size` and `dst_free_size` are the per-partition element counts of
+`index` and `dst` (the product of their free dimensions).
+
+`num_valid_indices` must satisfy
+`num_valid_indices <= index_free_size * 16`,
+`num_valid_indices * num_elem_per_idx == dst_free_size`, and
+`num_valid_indices <= 4096` (hardware limit). Exceeding 4096 raises an error. Violating
+either of the other two produces undefined results; it emits a `FutureWarning` in 0.8.0
+and raises an error in 0.9.0.
 
 Even though all eight GpSimd cores can gather with completely different indices, a common use case for
 this API is to make all cores gather with the same set of indices (i.e., partition offsets). In this case,
@@ -392,10 +508,6 @@ num_elem_per_idx = 4
 index_hw = index * num_elem_per_idx
 num_valid_indices = 64
 output_shape = (128, 4, 16, 4)
-
-num_active_cores = index.shape[0] / num_partitions_per_core
-num_valid_indices = num_valid_indices if num_valid_indices \
-  else index.size / num_active_cores
 
 output_np = np.ndarray(shape=(128, num_valid_indices, num_elem_per_idx),
                        dtype=src_buffer.dtype)
@@ -426,12 +538,22 @@ This API has three tile size constraints [subject to future relaxation]:
 #. `src_buffer` and `dst` can have at most four free dimensions (maximum
    rank 5, including the partition dimension).
 
+.. deprecated:: 0.8.0
+    Omitting `num_valid_indices` yields **undefined behavior** and emits a
+    `FutureWarning`. In 0.9.0 the default becomes
+    `dst_free_size / num_elem_per_idx`. Pass `num_valid_indices`
+    explicitly to get well-defined behavior and silence the warning.
+
 - **dst** — an output tile of the gathered data
 - **src_buffer** — an input tile for gathering.
 - **index** — an input tile with indices used for gathering.
 - **num_elem_per_idx** — an optional integer value to read multiple contiguous elements per index per partition; default is 1.
-- **num_valid_indices** — an optional integer value to specify the number of valid indices per GpSimd core; default is
-                          `index.size / (index.shape[0] / 16)`.
+- **num_valid_indices** — an optional integer value to specify the number of valid indices per GpSimd core.
+                          Must equal `dst_free_size / num_elem_per_idx` and must not exceed
+                          `index_free_size * 16` or 4096 (see the constraints above). When omitted,
+                          a `FutureWarning` is emitted and the result is undefined; the default
+                          becomes `dst_free_size / num_elem_per_idx` in 0.9.0 (see the deprecation
+                          note above).
 
 Click [here](../../test/test_nki_isa_local_gather.py) to download the
 full NKI code example with equivalent numpy implementation.
@@ -450,7 +572,7 @@ isa.memset(dst, value, engine=engine.unknown, name=None)
 ```
 
 Initialize `dst` by filling it with a compile-time constant `value`, using Vector or GpSimd Engine.
-The memset instruction supports all valid NKI dtypes (see [Supported Data Types](nki.api.shared.md#nki-dtype)).
+The memset instruction supports all valid NKI dtypes (see [Supported Data Types](nki.api.shared.md#supported-data-types)).
 `dst` can have at most four free dimensions (maximum rank 5, including the
 partition dimension).
 
@@ -463,6 +585,12 @@ partition dimension).
 > **Note:**
 > For x4 packed types (`float8_e4m3fn_x4`, `float8_e5m2_x4`,
 > `float4_e2m1fn_x4`), only `value=0` is supported.
+>
+> **Note:**
+> `float8_e8m0fnu` only encodes powers of two from `2**-127` to
+> `2**127` and NaN. A warning is raised when `value` is anything
+> else, such as zero, a negative number, infinity, or a non-power of
+> two.
 
 ---
 
@@ -484,7 +612,7 @@ and then performs a 2D transpose.
 
 2D transpose on Tensor Engine is implemented by performing a matrix multiplication between `data` as the
 stationary tensor and an identity matrix as the moving tensor. This is equivalent to calling `nisa.nc_matmul`
-directly with `is_transpose=True`. See architecture guide
+directly with `is_transpose=True`. See [architecture guide](../../architecture/trainium_inferentia2_arch.md#alternative-use-case)
 for more information. On NeuronCore-v2, Tensor Engine transpose is not bit-accurate if the input `data`
 contains NaN/Inf.
 You may consider replacing NaN/Inf with regular floats (float_max/float_min/zeros) in the input matrix.
@@ -497,7 +625,11 @@ Vector Engine `nc_transpose` can read/write from/to either SBUF or PSUM.
 
 **Data types.**
 
-The input `data` tile can be any valid NKI data type (see [Supported Data Types](nki.api.shared.md#nki-dtype) for more information).
+Vector Engine `nc_transpose` accepts any valid NKI data type (see [Supported Data Types](nki.api.shared.md#supported-data-types) for
+more information).
+Tensor Engine `nc_transpose` invokes nisa.nc_matmul against an
+identity matrix with `is_transpose=True`, so `data` is limited to the data types that
+matmul accepts.
 The output `dst` tile must have the same data type as that of `data`.
 
 **Layout.**
@@ -510,13 +642,13 @@ Engine can handle shape [32, 32] or smaller.
 Vector Engine supports up to four free dimensions in `data` (maximum rank 5, including the partition dimension).
 Tensor Engine supports up to three free dimensions in `data` (maximum rank 4).
 `dst` supports up to one free dimension (maximum rank 2).
-If no `engine` is specified, Neuron Compiler will automatically select an engine
-based on the input shape.
 
 - **dst** — the transpose output
 - **data** — the input tile to be transposed
 - **engine** — specify which engine to use for transpose: `nki.isa.engine.tensor` or `nki.isa.engine.vector`;
-               by default, the best engine will be selected for the given input tile shape
+               by default, the engine follows the `dst` buffer, where an SBUF `dst` selects the
+               Vector Engine and a PSUM `dst` selects the Tensor Engine. A transpose larger than
+               [32, 32] therefore needs a PSUM `dst`.
 
 ---
 
@@ -545,10 +677,10 @@ is slightly different across engines:
 - Both GpSimd and Vector Engine can operate in two modes: (1) bit-accurate copy when input and output data types are
   the same or (2) intermediate FP32 cast when input and output data types differ, similar to Scalar Engine.
 
-See nki-type-casting for more information about type casting behavior.
+See [Type Casting](nki.api.shared.md#type-casting) for more information about type casting behavior.
 
 In addition, since GpSimd Engine cannot access PSUM in NeuronCore, Scalar or Vector Engine must be chosen when the input or
-output tile is in PSUM (see [NeuronCore-v2 Compute Engines](../../architecture/trainium_inferentia2_arch.md#arch-sec-neuron-core-engines) for details). By default, this API returns
+output tile is in PSUM (see [NeuronCore-v2 Compute Engines](../../architecture/trainium_inferentia2_arch.md#neuroncore-v2-compute-engines) for details). By default, this API returns
 a tile in SBUF, unless the returned value is assigned to a pre-declared PSUM tile.
 
 On NeuronCore v2, `tensor_copy` is not supported on the Scalar Engine. Instead, use nisa.activation with `op=nl.copy`.
@@ -560,7 +692,9 @@ including the partition dimension).
 
 On NeuronCore-v4 and later, both `dst` and `src` support tensor indirection
 (gather/scatter) by passing a view created with `.indirect(index)`. When tensor
-indirection is used, the operation must run on the Vector or Scalar engine.
+indirection is used, pass `engine=nki.isa.engine.vector` or
+`engine=nki.isa.engine.scalar`. Other engines, including the default
+`nki.isa.engine.unknown`, are rejected.
 
 When operands are manually allocated, their base partitions must satisfy:
 
@@ -575,6 +709,16 @@ When operands are manually allocated, their base partitions must satisfy:
   `src`'s `index`.
 
 In addition, on the Scalar engine a scattered `dst` cannot be in PSUM.
+
+**Dynamic access patterns.**
+
+`src` and `dst` may each carry a dynamic access pattern built with
+`nki.language.NkiTensor.ap`, whose `stride` and `count` slots hold a
+`nki.isa.NkiScalar` read at runtime.
+
+The partition dimension (dim 0) is the exception, and both its `stride` and its
+`count` must be Python `int` values, so put the dynamic slots on a free
+dimension.
 
 - **dst** — a tile with the same content and partition axis size as the `src` tile.
 - **src** — the source of copy, must be a tile in SBUF or PSUM.

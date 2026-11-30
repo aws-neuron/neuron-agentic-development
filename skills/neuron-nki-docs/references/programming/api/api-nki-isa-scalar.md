@@ -48,7 +48,12 @@ When `reverse0=True`, the first operation computes `imm0 <op0> data` instead of
 The Scalar Engine always performs math in float32 precision, automatically casting
 input data to float32 before computation and casting results to the output dtype
 at no additional performance cost.
-See nki-type-casting for more information about type casting behavior.
+See [Type Casting](nki.api.shared.md#type-casting) for more information about type casting behavior.
+
+With `op=nl.is_finite`, the Scalar Engine classifies the FP32 result of
+`op0`/`op1` preprocessing. The identity-coefficient restriction of
+nisa.activation does not apply. Set
+`op0=nl.bypass` and `op1=nl.bypass` to classify the original input.
 
 **Constraints**
 
@@ -86,13 +91,22 @@ In addition, on the Scalar engine a scattered `dst` cannot be in PSUM.
 
 > **Note:**
 > `sin`, `arctan`, `log`, `sqrt`, `rsqrt`, and `reciprocal`
-> have limited valid input ranges. See [Supported Activation Functions for NKI ISA](nki.api.shared.md#nki-act-func) for their
+> have limited valid input ranges. See [Supported Activation Functions for NKI ISA](nki.api.shared.md#supported-activation-functions-for-nki-isa) for their
 > ranges and out-of-range behavior.
 >
 
+**Dynamic access patterns.**
+
+`data` and `dst` may each carry a dynamic access pattern built with
+`nki.language.NkiTensor.ap`, whose `stride` and `count` slots hold a
+`nki.isa.NkiScalar` read at runtime. `imm0`, `imm1`, `relu_param`
+and `reduce_res` must be static. The partition dimension (dim 0) is also an
+exception: both its `stride` and its `count` must be Python `int` values,
+so put the dynamic slots on a free dimension.
+
 - **dst** — the activation output tile. Supported buffers: SBUF, PSUM
     (SBUF only on GpSIMD).
-- **op** — an activation function (see [Supported Activation Functions for NKI ISA](nki.api.shared.md#nki-act-func) for supported functions).
+- **op** — an activation function (see [Supported Activation Functions for NKI ISA](nki.api.shared.md#supported-activation-functions-for-nki-isa) for supported functions).
 - **data** — the input tile; layout: (partition axis <= 128, free axis).
     Supported buffers: SBUF, PSUM (SBUF only on GpSIMD).
 - **imm0** — scalar or `[N, 1]` vector value for the first tensor-scalar operation.
@@ -213,15 +227,19 @@ isa.activation(dst, op, data, bias=None, scale=1.0, reduce_op=None, reduce_res=N
 ```
 
 Apply an activation function on every element of the input tile using Scalar Engine
-or GpSIMD Engine (on NeuronCore-v4+),
+or GpSIMD Engine (on NeuronCore-v3+),
 with an optional scale/bias operation before the activation and an optional reduction
 operation after the activation in the same instruction (on Scalar Engine).
 
-The activation function is specified in the `op` input field (see [Supported Activation Functions for NKI ISA](nki.api.shared.md#nki-act-func) for a list of
+The activation function is specified in the `op` input field (see [Supported Activation Functions for NKI ISA](nki.api.shared.md#supported-activation-functions-for-nki-isa) for a list of
 supported activation functions and their valid input ranges).
 
 `nisa.activation` can optionally multiply the input `data` by a scalar or vector `scale`
 and then add another vector `bias` before the activation function is applied.
+
+`op=nl.is_finite` is supported on the Scalar Engine on NeuronCore-v2 and
+newer. It requires constant `scale=1` and `bias=0` (or their defaults);
+tensor-valued scale and bias are not supported.
 
 **Accumulator behavior:**
 
@@ -279,13 +297,13 @@ On the GpSIMD engine, both `data` and `dst` must be in SBUF; the GpSIMD engine c
 **Data types.**
 
 Both input `data` and output `dst` tiles can be in any valid NKI data type
-(see [Supported Data Types](nki.api.shared.md#nki-dtype) for more information).
+(see [Supported Data Types](nki.api.shared.md#supported-data-types) for more information).
 The Scalar Engine always performs the math operations in float32 precision.
 Therefore, the engine automatically casts the input `data` tile to float32 before
 performing multiply/add/activate specified in the activation instruction.
 The engine is also capable of casting the float32 math results into another
 output data type in `dst` at no additional performance cost.
-See nki-type-casting for more information about type casting behavior.
+See [Type Casting](nki.api.shared.md#type-casting) for more information about type casting behavior.
 The `scale` parameter must
 have a float32 data type, while the `bias` parameter can be any supported dtype except tfloat32.
 
@@ -330,18 +348,31 @@ In addition, on the Scalar engine a scattered `dst` cannot be in PSUM.
 
 > **Note:**
 > `sin`, `arctan`, `log`, `sqrt`, `rsqrt`, and `reciprocal`
-> have limited valid input ranges. See [Supported Activation Functions for NKI ISA](nki.api.shared.md#nki-act-func) for their
+> have limited valid input ranges. See [Supported Activation Functions for NKI ISA](nki.api.shared.md#supported-activation-functions-for-nki-isa) for their
 > ranges and out-of-range behavior.
 >
 
+**Dynamic access patterns.**
+
+`data` and `dst` may each carry a dynamic access pattern built with
+`nki.language.NkiTensor.ap`, whose `stride` and `count` slots hold a
+`nki.isa.NkiScalar` read at runtime.
+
+The partition dimension (dim 0) is the exception, and both its `stride` and its
+`count` must be Python `int` values, so put the dynamic slots on a free
+dimension. `bias`, `scale` and `reduce_res` do not support a dynamic access
+pattern.
+
 - **dst** — the activation output
-- **op** — an activation function (see [Supported Activation Functions for NKI ISA](nki.api.shared.md#nki-act-func) for supported functions).
+- **op** — an activation function (see [Supported Activation Functions for NKI ISA](nki.api.shared.md#supported-activation-functions-for-nki-isa) for supported functions).
 - **data** — the input tile; layout: (partition axis <= 128, free axis)
 - **scale** — a scalar or a vector for multiplication
 - **bias** — a scalar (NeuronCore-v3 or newer) or a vector for addition
 - **reduce_op** — the reduce operation to perform on the free dimension of the activated data.
     Must be `nl.add`.
-- **reduce_res** — a tile of shape `(data.shape[0], 1)` to hold the final state of `reduce_regs`.
+- **reduce_res** — a tile of shape `(data.shape[0], 1)` to hold the final state of
+    `reduce_regs`; one element per partition, of dtype float32, float16, bfloat16
+    or tfloat32.
 
     Pass `None` to keep the reduction result in the Scalar Engine's internal
     accumulator without writing it out. This is useful when chaining multiple
@@ -349,7 +380,7 @@ In addition, on the Scalar engine a scattered `dst` cannot be in PSUM.
     pass a tile to retrieve the accumulated result.
 - **reduce_cmd** — an enum member from `nisa.reduce_cmd` to control the state of `reduce_regs`.
 - **engine** — the engine to execute on. Supported engines: `nki.isa.engine.scalar`
-    (default), `nki.isa.engine.gpsimd` (NeuronCore-v4+ limited activation functions only).
+    (default), `nki.isa.engine.gpsimd` (NeuronCore-v3+ limited activation functions only).
     `nki.isa.engine.unknown` is not supported.
 
 ---
@@ -427,18 +458,30 @@ In addition, on the Scalar engine a scattered `dst` cannot be in PSUM.
 
 > **Note:**
 > `sin`, `arctan`, `log`, `sqrt`, `rsqrt`, and `reciprocal`
-> have limited valid input ranges. See [Supported Activation Functions for NKI ISA](nki.api.shared.md#nki-act-func) for their
+> have limited valid input ranges. See [Supported Activation Functions for NKI ISA](nki.api.shared.md#supported-activation-functions-for-nki-isa) for their
 > ranges and out-of-range behavior.
 >
 
+**Dynamic access patterns.**
+
+`data` and `dst` may each carry a dynamic access pattern built with
+`nki.language.NkiTensor.ap`, whose `stride` and `count` slots hold a
+`nki.isa.NkiScalar` read at runtime.
+
+The partition dimension (dim 0) is the exception, and both its `stride` and its
+`count` must be Python `int` values, so put the dynamic slots on a free
+dimension. `scale`, `bias` and `reduce_res` do not support a dynamic access
+pattern.
+
 - **dst** — output tile of the activation instruction; layout: same as input `data` tile
-- **op** — an activation function (see [Supported Activation Functions for NKI ISA](nki.api.shared.md#nki-act-func) for supported functions).
+- **op** — an activation function (see [Supported Activation Functions for NKI ISA](nki.api.shared.md#supported-activation-functions-for-nki-isa) for supported functions).
 - **data** — the input tile; layout: (partition axis <= 128, free axis)
 - **reduce_op** — the reduce operation to perform on the free dimension of the activation result.
     Must be `nl.add`.
 - **reduce_res** — a tile of shape `(data.shape[0], 1)`, where data.shape[0]
-                is the partition axis size of the input `data` tile. The result of `sum(ReductionResult)`
-                is written into the tensor.
+                is the partition axis size of the input `data` tile, of dtype
+                float32, float16, bfloat16 or tfloat32. The result of
+                `sum(ReductionResult)` is written into the tensor.
 
                 Pass `None` to keep the reduction result in the Scalar Engine's internal
                 accumulator without writing it out. This is useful when chaining multiple

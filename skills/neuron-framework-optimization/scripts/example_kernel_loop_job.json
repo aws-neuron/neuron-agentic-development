@@ -1,0 +1,51 @@
+{
+  "_comment": "kernel_loop_job — the SINGLE declarative surface for a kernel-loop run (Step 2). It is MODEL-AGNOSTIC: the core (kernel_target / staging / node / collect / analyze / optimize) describes ONE kernel to optimize, never a model. `integration.mode` selects the run mode and DEFAULTS to 'autobridge' when omitted (the loop is a sub-step of a full framework_loop.py campaign). Set integration.mode='standalone' to run the loop on its own: the loop's `finalize` is then the LAST gate (no vendor/integrate/validate, no framework_loop.py). The SAME kernel_loop.py + toolkit run in both modes; only the post-finalize hand-off differs. kernel_loop.py --config reads `optimize` (loop knobs) and `integration.mode`; analyze_local.py --job reads `collect`/`analyze`. This example is a STANDALONE job; the autobridge form is shown under `_autobridge_integration_example`.",
+
+  "integration": { "mode": "standalone" },
+
+  "run_id": "attention_tkg-8k1k-kern",
+  "target": "trn2",
+
+  "kernel_target": {
+    "_comment": "WHAT to optimize: one kernel + its per-device shape. Feeds stub synthesis (kernel_stub_synthesis.md). In standalone this is supplied directly; in autobridge the analyze stage derives it from the model profile. `binding_op` / `source_addressable` are OPTIONAL hypotheses (autobridge-derived); do NOT assume them in standalone — the isolated stub's own measure.py capture is the analysis profile.",
+    "kernel_name": "attention_tkg",
+    "family": "attention",
+    "kernel_entry": "nkilib_src.nkilib.core.attention.attention_tkg::attention_tkg",
+    "source_file": "core/attention/attention_tkg.py",
+    "shape": { "vnc": 2, "q_head": 4, "kv_head": 1, "s_active": 1, "s_prior": 8192, "d_head": 128, "dtype": "bfloat16", "regime": "decode_tkg" },
+    "require_tokens": ["vnc-2", "sp-8192", "decode_tkg"]
+  },
+
+  "node": null,
+
+  "staging": {
+    "_comment": "HOW to stage the writable kernel tree. Give `nkilib_venv` (a venv with nkilib + nkilib_testing installed) and stage_kernel_tree.py builds the decoupled tree from the installed wheel; OR give a pre-staged `repo` path. The kernel family MUST have installed nkilib_testing test helpers for stub synthesis — if absent, that is a documented BLOCKER (add the helper upstream), never a fabricated stub.",
+    "nkilib_venv": "/opt/aws_neuronx_venv_pytorch_2_9_nxd_inference"
+  },
+
+  "collect": {
+    "_comment": "collect. profiler_db is the profile INPUT consumed by analyze (both modes). A path points at an already-ingested profiler_db (e.g. an autobridge Stage-3 model capture); null means the loop supplies it from the baseline measure.py capture (NTFF+NEFF auto-ingested). The qor data (qor_separated + stalls) is ALWAYS generated internally by the local compiler run (collect_perf_data_local.py) — never an input, never optional, no flag. There is NO source-only path.",
+    "profiler_db": null
+  },
+
+  "analyze": {
+    "_comment": "analyze. Region specialists (bottleneck/gap/offload/efficiency) dispatch on the profiler_db; the always-generated qor data adds separation/roofline/sharding + dma-order."
+  },
+
+  "optimize": {
+    "_comment": "optimize — the inner-loop knobs (kernel_loop.py --config reads these).",
+    "n_iters": 5,
+    "max_stall": 5,
+    "accept_margin": 0.02,
+    "k_local": 1
+  },
+
+  "_autobridge_integration_example": {
+    "_comment": "When integration.mode='autobridge' (the DEFAULT), the block ALSO carries the model data the kernel_optimize gate consumes AFTER the loop's finalize (vendor -> integrate -> validate). These fields are model-specific and NEVER used in standalone mode.",
+    "mode": "autobridge",
+    "model_dir": "vllm_neuron/model/<model>",
+    "flag": "VLLM_NEURON_BACKEND_<MODEL>_<FEATURE>",
+    "equivalence": { "note": "neuron-framework-equivalence inputs" },
+    "served_config": { "note": "the Stage-3 baseline served config used for the model-level reprofile" }
+  }
+}

@@ -14,10 +14,12 @@ re-derivation. Every artifact states its certified component-engine scope explic
 the scope is TE and HBM. An engine outside that scope is unmodeled by this floor and
 excluded from its binding maximum; it may still bind measured execution and is not zero work.
 
-EP is the expert-parallel degree, taken from the pinned run-spec row (or the regime file)
-like TP/PP/CP. It matters: the planner turns EP ON by default for any model with routed
-experts and sweeps the DP axis, so a MoE model's recommended config is normally EP>1 --
-evaluating it at EP=1 would report a weight floor num_local_experts times too high.
+DP and EP are the planner's ``data_parallel_size`` and ``expert_parallel_size``, taken from
+the pinned run-spec row (or the regime file) like TP/PP/CP: DP engines pool their routed
+experts (world = TP*DP), EP is the degree that splits the pool (unset: the engine's default
+degree for the mesh). The planner turns EP on by default for any model with routed experts
+and sweeps the DP axis, so a MoE model's recommended config may pool experts over several
+engines -- evaluating it at DP=1 would report a weight floor DP times too high.
 
 The analytic engine and oracle are OWNED by the ``neuron-parallelism-planner``
 skill and imported through ``_planner`` -- never copied -- so a single config parse
@@ -26,7 +28,7 @@ and a single analytic model serve both skills and cannot drift.
 A run-spec (``--runspec``, a path or a model name) supplies the model
 (HF ``config.json``) and hardware constants. The bucket-regime defaults to the
 run-spec's ``configs`` list (pinned to one parallelism config); override it with a
-regime file of ``{"TP","PP","CP","EP","cells":[{"category","bucket","bs","prefill"},...]}``.
+regime file of ``{"TP","PP","CP","DP","EP","cells":[{"category","bucket","bs","prefill"},...]}``.
 
     python3.12 config_entitlement.py                       # run-spec cells
     python3.12 config_entitlement.py --regime my_cells.json
@@ -54,54 +56,67 @@ BINDING_LABEL = {"weight_load": "weight HBM read", "kv_load": "KV HBM read",
                  "matmul": "matmul"}
 
 
+def _ep_of(head):
+    """The expert-parallel request of a regime head or run-spec config row, in the planner's launch
+    vocabulary: ``expert_parallel_enabled: false`` is EP off, else ``EP`` (a degree, ``"off"``, or absent
+    for the engine's default degree)."""
+    if head.get("expert_parallel_enabled") is False:
+        return _planner.EP_OFF
+    return head.get("EP")
+
+
 def load_regime(path):
-    """A regime override file -> (TP, PP, CP, EP, cells). Cells need bucket/bs/prefill."""
+    """A regime override file -> (TP, PP, CP, DP, EP, cells). Cells need bucket/bs/prefill. ``EP`` is a
+    degree or ``"off"``; ``expert_parallel_enabled: false`` reads as off (``_ep_of``)."""
     with open(path) as f:
         spec = json.load(f)
     cells = [{"category": c.get("category", f"b{c['bucket']}_"
                                 + ("prefill" if c.get("prefill") else "decode")),
               "bucket": c["bucket"], "bs": c["bs"], "prefill": bool(c.get("prefill"))}
              for c in spec["cells"]]
-    return spec["TP"], spec.get("PP", 1), spec.get("CP", 1), spec.get("EP", 1), cells
+    return spec["TP"], spec.get("PP", 1), spec.get("CP", 1), spec.get("DP", 1), _ep_of(spec), cells
 
 
 def default_regime(configs):
     """Derive a bucket-regime from the run-spec's ``configs`` list.
 
-    The run-spec varies TP/PP/CP/EP per row; for a single-config artifact we pin the
+    The run-spec varies TP/PP/CP/DP/EP per row; for a single-config artifact we pin the
     parallelism to the first row and reuse every row's (bucket, bs, regime) as a
-    cell, so each cell is evaluated under one consistent config."""
+    cell, so each cell is evaluated under one consistent config. An absent EP is None:
+    the engine's default degree for the mesh."""
     if not configs:
         raise ValueError("run-spec has no 'configs'; pass --regime instead")
     head = configs[0]
     TP, PP, CP = head["TP"], head.get("PP", 1), head.get("CP", 1)
-    EP = head.get("EP", 1)
+    DP, EP = head.get("DP", 1), _ep_of(head)
     cells = []
     for r in configs:
         prefill = "prefill" in r.get("regime", "").lower()
         cat = f"{r['bucket'] // 1024}k_" + ("prefill" if prefill else "decode")
         cells.append({"category": cat, "bucket": r["bucket"], "bs": r["bs"], "prefill": prefill})
-    return TP, PP, CP, EP, cells
+    return TP, PP, CP, DP, EP, cells
 
 
-def entitlement_cell_out(arch, hw, TP, PP, CP, EP, cell, model_name, hardware_name):
-    """One cell dict, with the operator-level reconciliation attached."""
+def entitlement_cell_out(arch, hw, TP, PP, CP, EP, cell, model_name, hardware_name, DP=1):
+    """One cell dict, with the operator-level reconciliation attached. The reported EP is the
+    degree the engine resolved (``_planner.shard_config_for``)."""
     c = _planner.cell_entitlement(arch, hw, TP, PP, CP, cell["bucket"], cell["bs"],
-                                  cell["prefill"], EP=EP)
+                                  cell["prefill"], EP=EP, DP=DP)
+    EP = c["EP"]
     decomp = {"weight_load_ms": round(c["weight_load"], 3),
               "kv_load_ms": round(c["kv_load"], 3),
               "activation_load_ms": round(c["activation_load"], 3),
               "matmul_ms": round(c["matmul"], 3),
               "comm_ms": round(c["comm"], 3)}
-    op = oe.analyze(arch, hw, {"TP": TP, "PP": PP, "CP": CP, "EP": EP,
+    op = oe.analyze(arch, hw, {"TP": TP, "PP": PP, "CP": CP, "DP": c["DP"], "EP": EP,
                                "bucket": cell["bucket"],
                                "bs": cell["bs"], "prefill": cell["prefill"]},
                     model_name, hardware_name, analytic_cell=c)
     return {
         "category": cell["category"],
         "bs": cell["bs"], "bucket": cell["bucket"],
-        "TP": TP, "PP": PP, "CP": CP, "EP": EP,
-        # cores comes from the engine (world = TP*EP): CP is carved from TP and adds no
+        "TP": TP, "PP": PP, "CP": CP, "DP": c["DP"], "EP": EP,
+        # cores comes from the engine (world = TP*DP): CP is carved from TP and adds no
         # cores, so multiplying it in here would overstate the config's footprint.
         "cores": c["cores"],
         "engine_scope": op["engine_scope"],
@@ -133,23 +148,24 @@ def main():
                                    "config_entitlement.json")
 
     runspec = _planner.resolve_runspec(args.runspec)
-    arch, hw, configs, raw, _ = _planner.load_runspec(runspec)
+    arch, hw, configs, raw, _ = _planner.load_runspec_or_refuse(runspec, out, "config_entitlement")
     model_name = raw.get("model", "model")
     hardware_name = raw.get("hardware_name", "hardware")
 
     if args.regime:
-        TP, PP, CP, EP, cells = load_regime(args.regime)
+        TP, PP, CP, DP, EP, cells = load_regime(args.regime)
     else:
-        TP, PP, CP, EP, cells = default_regime(configs)
+        TP, PP, CP, DP, EP, cells = default_regime(configs)
 
-    out_cells = [entitlement_cell_out(arch, hw, TP, PP, CP, EP, c, model_name, hardware_name)
+    out_cells = [entitlement_cell_out(arch, hw, TP, PP, CP, EP, c, model_name, hardware_name, DP=DP)
                  for c in cells]
+    EP = out_cells[0]["EP"]   # the degree the engine resolved (1 for a dense model)
     result = {
         "source": f"entitlement (analytic, oracle-validated), {model_name}, "
-                  f"TP={TP} PP={PP} CP={CP} EP={EP}, {hardware_name}",
+                  f"TP={TP} PP={PP} CP={CP} DP={DP} EP={EP}, {hardware_name}",
         "model": model_name,
         "hardware": hardware_name,
-        "config": {"TP": TP, "PP": PP, "CP": CP, "EP": EP},
+        "config": {"TP": TP, "PP": PP, "CP": CP, "DP": DP, "EP": EP},
         "engine_scope": list(oe.CERTIFIED_ENGINE_SCOPE),
         "corrected_weight_gb": round(corrected_weight_bytes(arch) / 1e9, 2),
         "embed_lm_head_gb": round(embed_table_bytes(arch) / 1e9, 2),
@@ -159,7 +175,9 @@ def main():
     with open(out, "w") as f:
         json.dump(result, f, indent=2)
 
-    print(f"=== config entitlement: TP{TP} PP{PP} CP{CP} EP{EP} "
+    dp = f"DP{DP} " if DP > 1 else ""
+    ep = "EP off" if EP == _planner.EP_OFF else f"EP{EP}"
+    print(f"=== config entitlement: TP{TP} PP{PP} CP{CP} {dp}{ep} "
           f"(weights {result['corrected_weight_gb']} GB, {model_name}) ===")
     print("certified component-engine scope: "
           + "/".join(engine.upper() for engine in result["engine_scope"]))
